@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Game, TabId } from './types';
+import { Game, PlayerTimeframe, TabId } from './types';
 
 export type PersistedSettings = {
   boardThemeId: string;
@@ -16,6 +16,7 @@ export type PersistedState = {
   selectedTournamentId: string | null;
   search: string;
   playerSearch: string;
+  playerTimeframe: PlayerTimeframe;
   favourites: Record<string, Game>;
   done: Record<string, Game>;
   lastGame: Game | null;
@@ -38,6 +39,7 @@ export const createDefaultPersistedState = (): PersistedState => ({
   selectedTournamentId: null,
   search: '',
   playerSearch: '',
+  playerTimeframe: 'month3',
   favourites: {},
   done: {},
   lastGame: null,
@@ -126,6 +128,18 @@ const normalizeTab = (value: unknown): TabId => {
   return 'games';
 };
 
+const normalizePlayerTimeframe = (value: unknown): PlayerTimeframe => {
+  if (
+    value === 'week' ||
+    value === 'month3' ||
+    value === 'year' ||
+    value === 'all'
+  ) {
+    return value;
+  }
+  return 'month3';
+};
+
 export const loadPersistedState = async (): Promise<PersistedState> => {
   const defaults = createDefaultPersistedState();
   try {
@@ -145,6 +159,7 @@ export const loadPersistedState = async (): Promise<PersistedState> => {
       search: typeof parsed.search === 'string' ? parsed.search : '',
       playerSearch:
         typeof parsed.playerSearch === 'string' ? parsed.playerSearch : '',
+      playerTimeframe: normalizePlayerTimeframe(parsed.playerTimeframe),
       favourites: normalizeGameRecord(parsed.favourites),
       done: normalizeGameRecord(parsed.done),
       lastGame,

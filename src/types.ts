@@ -2,6 +2,8 @@ export type PieceColor = 'w' | 'b';
 
 export type TabId = 'games' | 'done' | 'favourites' | 'players';
 
+export type PlayerTimeframe = 'week' | 'month3' | 'year' | 'all';
+
 export type SquareColorOption = {
   id: string;
   name: string;

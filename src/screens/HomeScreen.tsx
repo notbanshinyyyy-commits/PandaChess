@@ -17,6 +17,7 @@ import {
   BoardTheme,
   Game,
   PieceStyle,
+  PlayerTimeframe,
   TabId,
   TournamentOption,
 } from '../types';
@@ -61,6 +62,13 @@ const pluralGames = (count: number): string =>
 const pluralRounds = (count: number): string =>
   `${count} round${count === 1 ? '' : 's'}`;
 
+const PLAYER_TIMEFRAMES: { id: PlayerTimeframe; label: string }[] = [
+  { id: 'week', label: '1 week' },
+  { id: 'month3', label: '3 months' },
+  { id: 'year', label: '1 year' },
+  { id: 'all', label: 'All time' },
+];
+
 export type HomeScreenProps = {
   games: Game[];
   loading: boolean;
@@ -77,6 +85,11 @@ export type HomeScreenProps = {
   onChangeSearch: (value: string) => void;
   playerSearch: string;
   onChangePlayerSearch: (value: string) => void;
+  playerTimeframe: PlayerTimeframe;
+  onChangePlayerTimeframe: (value: PlayerTimeframe) => void;
+  playerGames: Game[];
+  playerSearching: boolean;
+  playerSearchProgress: { done: number; total: number };
   favouriteGames: Record<string, Game>;
   doneGames: Record<string, Game>;
   boardTheme: BoardTheme;
@@ -102,6 +115,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   onChangeSearch,
   playerSearch,
   onChangePlayerSearch,
+  playerTimeframe,
+  onChangePlayerTimeframe,
+  playerGames,
+  playerSearching,
+  playerSearchProgress,
   favouriteGames,
   doneGames,
   boardTheme,
@@ -141,7 +159,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
     if (activeTab === 'players') {
       const tokens = playerQuery.toLowerCase().split(/\s+/).filter(Boolean);
       if (tokens.length === 0) return [];
-      return games.filter((game) => {
+      return playerGames.filter((game) => {
         const matches = (name: string) => {
           const normalized = name.toLowerCase();
           return tokens.every((token) => normalized.includes(token));
@@ -170,7 +188,22 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [activeTab, games, playerQuery, search, tabGames]);
+  }, [activeTab, games, playerGames, playerQuery, search, tabGames]);
+
+  const playerTournaments = useMemo(() => {
+    const names: Record<string, string> = {};
+    filteredGames.forEach((game) => {
+      const name = game.broadcastName || game.event || 'Tournament';
+      if (!names[name]) names[name] = name;
+    });
+    return Object.values(names);
+  }, [filteredGames]);
+  const playerResultSummary =
+    activeTab === 'players' && filteredGames.length > 0
+      ? `${pluralGames(filteredGames.length)} in ${playerTournaments.length} tournament${
+          playerTournaments.length === 1 ? '' : 's'
+        }`
+      : '';
 
   const tournamentMeta = (tournament: TournamentOption): string =>
     [
@@ -183,11 +216,12 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   const renderHeader = () => (
     <View style={styles.listHeader}>
       <Text style={styles.intro}>
-        All games from every round of every listed tournament. Choose a
-        tournament, search by player, and keep favourites or reviewed games.
+        Browse games from every round of every listed tournament. Choose a
+        tournament, or use Players to search a name across all tournaments in
+        the selected time frame.
       </Text>
 
-      {loading && (activeTab === 'games' || activeTab === 'players') ? (
+      {loading && activeTab === 'games' ? (
         <View style={styles.statusCard}>
           <ActivityIndicator color="#6ea8fe" size="small" />
           <View style={styles.statusTextWrap}>
@@ -203,6 +237,20 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       ) : null}
 
+      {activeTab === 'players' && playerSearching ? (
+        <View style={styles.statusCard}>
+          <ActivityIndicator color="#6ea8fe" size="small" />
+          <View style={styles.statusTextWrap}>
+            <Text style={styles.statusTitle}>Searching all tournaments</Text>
+            <Text style={styles.statusSub}>
+              {playerSearchProgress.total > 0
+                ? `Checked ${playerSearchProgress.done} of ${playerSearchProgress.total} tournaments in this time frame`
+                : 'Looking through broadcasts in the selected time frame...'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {!loading && offline ? (
         <View style={styles.offlineCard}>
           <Text style={styles.offlineTitle}>Offline sample mode</Text>
@@ -213,7 +261,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       ) : null}
 
-      {activeTab === 'games' || activeTab === 'players' ? (
+      {activeTab === 'games' ? (
         <View style={styles.tournamentBlock}>
           <Text style={styles.fieldLabel}>TOURNAMENT</Text>
           <Pressable
@@ -315,7 +363,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             <TextInput
               value={playerSearch}
               onChangeText={onChangePlayerSearch}
-              placeholder="Search a player in this tournament..."
+              placeholder="Search a player across tournaments..."
               placeholderTextColor="#667383"
               style={styles.searchInput}
               autoCorrect={false}
@@ -333,12 +381,37 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
               </Pressable>
             ) : null}
           </View>
+          <View style={styles.timeframeBlock}>
+            <Text style={styles.fieldLabel}>TIME FRAME</Text>
+            <View style={styles.timeframeRow}>
+              {PLAYER_TIMEFRAMES.map((option) => {
+                const selected = option.id === playerTimeframe;
+                return (
+                  <Pressable
+                    key={option.id}
+                    style={[
+                      styles.timeframeChip,
+                      selected && styles.timeframeChipActive,
+                    ]}
+                    onPress={() => onChangePlayerTimeframe(option.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.timeframeChipText,
+                        selected && styles.timeframeChipTextActive,
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
           <Text style={styles.playerHint}>
-            Shows every game by that player across all rounds of{' '}
-            {selectedTournament
-              ? selectedTournament.name
-              : 'the selected tournament'}
-            .
+            {playerQuery
+              ? 'Showing every tournament this player appeared in during the selected time frame.'
+              : 'Search a player to see every tournament they played in during the selected time frame.'}
           </Text>
         </>
       ) : (
@@ -373,33 +446,66 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {!loading && filteredGames.length > 0 ? (
+      {filteredGames.length > 0 && (activeTab !== 'games' || !loading) ? (
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>
             {activeTab === 'games'
               ? 'Tournament games'
               : activeTab === 'players'
-                ? 'Player tournament games'
+                ? 'Player tournaments'
                 : activeTab === 'done'
                   ? 'Reviewed games'
                   : 'Favourite games'}
           </Text>
-          <Text style={styles.sectionCount}>
-            {hasQuery
-              ? `${filteredGames.length} of ${pluralGames(tabGames.length)}`
-              : pluralGames(tabGames.length)}
+          <Text style={styles.sectionCount} numberOfLines={1}>
+            {activeTab === 'players'
+              ? playerResultSummary
+              : hasQuery
+                ? `${filteredGames.length} of ${pluralGames(tabGames.length)}`
+                : pluralGames(tabGames.length)}
           </Text>
+        </View>
+      ) : null}
+
+      {activeTab === 'players' && filteredGames.length > 0 ? (
+        <View style={styles.playerTournamentsWrap}>
+          <Text style={styles.playerTournamentsLabel}>
+            TOURNAMENTS PLAYED
+          </Text>
+          <View style={styles.playerTournamentsList}>
+            {playerTournaments.map((name) => (
+              <View key={name} style={styles.playerTournamentChip}>
+                <Ionicons name="trophy-outline" size={11} color="#ffd166" />
+                <Text
+                  style={styles.playerTournamentText}
+                  numberOfLines={1}
+                >
+                  {name}
+                </Text>
+              </View>
+            ))}
+          </View>
         </View>
       ) : null}
     </View>
   );
 
   const renderEmpty = () => {
-    if (loading && (activeTab === 'games' || activeTab === 'players')) {
+    if (activeTab === 'games' && loading) {
       return (
         <View style={styles.emptyWrap}>
           <ActivityIndicator color="#6ea8fe" size="large" />
           <Text style={styles.emptyText}>Loading every tournament game...</Text>
+        </View>
+      );
+    }
+    if (activeTab === 'players' && playerSearching) {
+      return (
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator color="#6ea8fe" size="large" />
+          <Text style={styles.emptyText}>
+            Searching every tournament in the selected time frame...
+          </Text>
         </View>
       );
     }
@@ -410,8 +516,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             <Ionicons name="people-outline" size={32} color="#4f5d70" />
             <Text style={styles.emptyTitle}>Search for a player</Text>
             <Text style={styles.emptyText}>
-              Type a player's name to see every game they played in every round
-              of the selected tournament.
+              Type a player's name to see every tournament they played in
+              within the selected time frame.
             </Text>
           </View>
         );
@@ -422,7 +528,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             <Ionicons name="search-outline" size={30} color="#4f5d70" />
             <Text style={styles.emptyTitle}>No games found for that player</Text>
             <Text style={styles.emptyText}>
-              {`No player in this tournament matches "${playerQuery}". Check the spelling or try a last name.`}
+              {`No player in this time frame matches "${playerQuery}". Check the spelling, try a last name, or choose a wider time frame.`}
             </Text>
             <Pressable
               style={styles.emptyButton}
@@ -590,6 +696,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
           favouriteGames,
           doneGames,
           playerSearch,
+          playerTimeframe,
+          playerGames,
+          playerSearching,
           search,
         ]}
         keyboardShouldPersistTaps="handled"
@@ -615,9 +724,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         ListFooterComponent={
           filteredGames.length > 0 ? (
             <Text style={styles.footerNote}>
-              All rounds from the selected tournament are loaded from Lichess
-              broadcasts. Saved and reviewed games stay on this device, and
-              every move gets a chess.com-style rating and explanation.
+              Tournament games are loaded from Lichess broadcasts. Players
+              search checks every listed tournament in the selected time
+              frame. Saved and reviewed games stay on this device, and every
+              move gets a chess.com-style rating and explanation.
             </Text>
           ) : null
         }
@@ -942,8 +1052,37 @@ const styles = StyleSheet.create({
     color: '#7f8da1',
     fontSize: 10.5,
     lineHeight: 15,
-    marginTop: -6,
+    marginTop: 0,
     marginBottom: 12,
+  },
+  timeframeBlock: {
+    marginBottom: 8,
+  },
+  timeframeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  timeframeChip: {
+    backgroundColor: '#171e28',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#283343',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    marginRight: 6,
+    marginBottom: 6,
+  },
+  timeframeChipActive: {
+    backgroundColor: '#2d5fd8',
+    borderColor: '#6b9cff',
+  },
+  timeframeChipText: {
+    color: '#9fb0c8',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  timeframeChipTextActive: {
+    color: '#ffffff',
   },
   sectionRow: {
     flexDirection: 'row',
@@ -955,11 +1094,52 @@ const styles = StyleSheet.create({
     color: '#eef2f7',
     fontSize: 15,
     fontWeight: '800',
+    flexShrink: 1,
+    marginRight: 8,
   },
   sectionCount: {
     color: '#7c899b',
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+  },
+  playerTournamentsWrap: {
+    backgroundColor: '#141b24',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#263141',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    marginTop: 8,
+  },
+  playerTournamentsLabel: {
+    color: '#7f8b9c',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginBottom: 6,
+  },
+  playerTournamentsList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  playerTournamentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1d2837',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    marginRight: 6,
+    marginBottom: 5,
+    maxWidth: '100%',
+  },
+  playerTournamentText: {
+    color: '#dbe7f7',
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginLeft: 4,
+    flexShrink: 1,
   },
   cardHolder: {
     marginBottom: 12,

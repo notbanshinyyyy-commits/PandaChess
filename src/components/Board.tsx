@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { classColors, classGlyphs } from '../themes';
 import { BoardTheme, MoveClass, PieceColor, PieceStyle } from '../types';
 
@@ -78,6 +86,7 @@ type PieceViewProps = {
   fontSize: number;
   pieceColor: string;
   shadowColor: string;
+  loadedOnMount?: boolean;
 };
 
 const PieceView: React.FC<PieceViewProps> = ({
@@ -87,8 +96,9 @@ const PieceView: React.FC<PieceViewProps> = ({
   fontSize,
   pieceColor,
   shadowColor,
+  loadedOnMount = false,
 }) => {
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(loadedOnMount);
   const [failed, setFailed] = useState(false);
   const showFallback = !uri || failed || !loaded;
   const imageSize = Math.round(cell * 0.94);
@@ -136,6 +146,93 @@ const isLightSquare = (square: string): boolean => {
   return (file + rank) % 2 === 0;
 };
 
+type TransitionPiece = {
+  from: string;
+  to: string;
+  type: string;
+  color: PieceColor;
+};
+
+type BoardTransition = {
+  fen: string;
+  pieces: TransitionPiece[];
+  progress: Animated.Value;
+};
+
+const findTransitionPieces = (
+  previousFen: string,
+  nextFen: string
+): TransitionPiece[] => {
+  const oldPieces: { square: string; type: string; color: PieceColor }[] = [];
+  const newPieces: { square: string; type: string; color: PieceColor }[] = [];
+  for (const cell of fenToCells(previousFen)) {
+    if (cell.type && cell.color) {
+      oldPieces.push({
+        square: cell.square,
+        type: cell.type,
+        color: cell.color,
+      });
+    }
+  }
+  for (const cell of fenToCells(nextFen)) {
+    if (cell.type && cell.color) {
+      newPieces.push({
+        square: cell.square,
+        type: cell.type,
+        color: cell.color,
+      });
+    }
+  }
+  const oldBySquare: Record<string, { type: string; color: PieceColor }> = {};
+  const newBySquare: Record<string, { type: string; color: PieceColor }> = {};
+  oldPieces.forEach((piece) => {
+    oldBySquare[piece.square] = piece;
+  });
+  newPieces.forEach((piece) => {
+    newBySquare[piece.square] = piece;
+  });
+  const vacated = oldPieces.filter((piece) => {
+    const after = newBySquare[piece.square];
+    return !after || after.type !== piece.type || after.color !== piece.color;
+  });
+  const destinations = newPieces.filter((piece) => {
+    const before = oldBySquare[piece.square];
+    return !before || before.type !== piece.type || before.color !== piece.color;
+  });
+  if (
+    destinations.length === 0 ||
+    destinations.length > 2 ||
+    vacated.length === 0 ||
+    vacated.length > 2
+  ) {
+    return [];
+  }
+  const used: Record<string, boolean> = {};
+  const result: TransitionPiece[] = [];
+  for (const destination of destinations) {
+    let source = vacated.find(
+      (piece) =>
+        !used[piece.square] &&
+        piece.color === destination.color &&
+        piece.type === destination.type
+    );
+    if (!source) {
+      source = vacated.find(
+        (piece) => !used[piece.square] && piece.color === destination.color
+      );
+    }
+    if (!source) continue;
+    used[source.square] = true;
+    result.push({
+      from: source.square,
+      to: destination.square,
+      type: destination.type,
+      color: destination.color,
+    });
+  }
+  return result;
+};
+
 const BoardComponent: React.FC<BoardProps> = ({
   fen,
   theme,
@@ -162,12 +259,49 @@ const BoardComponent: React.FC<BoardProps> = ({
   const usePieceImages = !!pieceStyle.imageBase && size >= 180;
   const legalDotSize = Math.max(8, Math.round(cell * 0.28));
   const legalBorder = Math.max(2, Math.round(cell * 0.06));
+  const [transition, setTransition] = useState<BoardTransition | null>(null);
+  const previousFenRef = useRef(fen);
+  useLayoutEffect(() => {
+    const previousFen = previousFenRef.current;
+    previousFenRef.current = fen;
+    if (!previousFen || previousFen === fen) return;
+    const pieces = findTransitionPieces(previousFen, fen);
+    if (pieces.length === 0) {
+      setTransition(null);
+      return;
+    }
+    const progress = new Animated.Value(0);
+    setTransition({ fen, pieces, progress });
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 190,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (!finished) return;
+      setTransition((current) =>
+        current && current.progress === progress ? null : current
+      );
+    });
+    return () => {
+      animation.stop();
+    };
+  }, [fen]);
+  const indexBySquare: Record<string, number> = {};
+  cells.forEach((entry, idx) => {
+    indexBySquare[entry.square] = idx;
+  });
+  const activeTransition =
+    transition && transition.fen === fen ? transition : null;
+  const hiddenSquares: Record<string, boolean> = {};
+  if (activeTransition) {
+    activeTransition.pieces.forEach((piece) => {
+      hiddenSquares[piece.to] = true;
+    });
+  }
   const arrowViews: React.ReactNode[] = [];
   if (arrows && arrows.length > 0) {
-    const indexBySquare: Record<string, number> = {};
-    cells.forEach((entry, idx) => {
-      indexBySquare[entry.square] = idx;
-    });
     arrows.forEach((arrow, arrowIdx) => {
       const startIdx = indexBySquare[arrow.from];
       const endIdx = indexBySquare[arrow.to];
@@ -233,6 +367,59 @@ const BoardComponent: React.FC<BoardProps> = ({
           />
         );
       });
+    });
+  }
+  const ghostViews: React.ReactNode[] = [];
+  if (activeTransition) {
+    activeTransition.pieces.forEach((piece, idx) => {
+      const fromIdx = indexBySquare[piece.from];
+      const toIdx = indexBySquare[piece.to];
+      if (fromIdx == null || toIdx == null) return;
+      const glyph = pieceStyle.glyphs[piece.color][piece.type] || '';
+      if (!glyph) return;
+      const fromX = (fromIdx % 8) * cell;
+      const fromY = Math.floor(fromIdx / 8) * cell;
+      const toX = (toIdx % 8) * cell;
+      const toY = Math.floor(toIdx / 8) * cell;
+      const translateX = activeTransition.progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [fromX, toX],
+      });
+      const translateY = activeTransition.progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [fromY, toY],
+      });
+      const pieceColor =
+        piece.color === 'w' ? pieceStyle.whiteColor : pieceStyle.blackColor;
+      const shadowColor =
+        piece.color === 'w' ? pieceStyle.whiteShadow : pieceStyle.blackShadow;
+      const pieceUri = usePieceImages
+        ? `${pieceStyle.imageBase}/${piece.color}${piece.type}.png`
+        : undefined;
+      ghostViews.push(
+        <Animated.View
+          key={`ghost-${idx}-${piece.from}-${piece.to}`}
+          pointerEvents="none"
+          style={[
+            styles.ghostPiece,
+            {
+              width: cell,
+              height: cell,
+              transform: [{ translateX }, { translateY }],
+            },
+          ]}
+        >
+          <PieceView
+            uri={pieceUri}
+            glyph={glyph}
+            cell={cell}
+            fontSize={fontSize}
+            pieceColor={pieceColor}
+            shadowColor={shadowColor}
+            loadedOnMount={!!pieceUri}
+          />
+        </Animated.View>
+      );
     });
   }
 
@@ -326,15 +513,24 @@ const BoardComponent: React.FC<BoardProps> = ({
                 />
               ) : null}
               {glyph ? (
-                <PieceView
-                  key={`${entry.square}-${entryColor}-${entryType}`}
-                  uri={pieceUri}
-                  glyph={glyph}
-                  cell={cell}
-                  fontSize={fontSize}
-                  pieceColor={pieceColor}
-                  shadowColor={shadowColor}
-                />
+                <View
+                  pointerEvents="none"
+                  style={
+                    hiddenSquares[entry.square]
+                      ? styles.hiddenPiece
+                      : undefined
+                  }
+                >
+                  <PieceView
+                    key={`${entry.square}-${entryColor}-${entryType}`}
+                    uri={pieceUri}
+                    glyph={glyph}
+                    cell={cell}
+                    fontSize={fontSize}
+                    pieceColor={pieceColor}
+                    shadowColor={shadowColor}
+                  />
+                </View>
               ) : null}
               {showCoords && displayRow === 7 ? (
                 <Text
@@ -414,6 +610,17 @@ const BoardComponent: React.FC<BoardProps> = ({
             {arrowViews}
           </View>
         ) : null}
+        {ghostViews.length > 0 ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.ghostLayer,
+              { width: cell * 8, height: cell * 8 },
+            ]}
+          >
+            {ghostViews}
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -456,6 +663,23 @@ const styles = StyleSheet.create({
   },
   arrowLine: {
     position: 'absolute',
+  },
+  ghostLayer: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    zIndex: 25,
+  },
+  ghostPiece: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 30,
+  },
+  hiddenPiece: {
+    opacity: 0,
   },
   piece: {
     fontWeight: '700',

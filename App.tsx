@@ -32,7 +32,7 @@ import {
   pieceColorPalettes,
   pieceStyles,
 } from './src/themes';
-import { Game, TabId, TournamentOption } from './src/types';
+import { Game, PlayerTimeframe, TabId, TournamentOption } from './src/types';
 
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -49,6 +49,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('games');
   const [search, setSearch] = useState('');
   const [playerSearch, setPlayerSearch] = useState('');
+  const [playerTimeframe, setPlayerTimeframe] =
+    useState<PlayerTimeframe>('month3');
+  const [playerGames, setPlayerGames] = useState<Game[]>([]);
+  const [playerSearching, setPlayerSearching] = useState(false);
+  const [playerSearchProgress, setPlayerSearchProgress] = useState({
+    done: 0,
+    total: 0,
+  });
   const [tours, setTours] = useState<TournamentOption[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(
     null
@@ -61,6 +69,8 @@ export default function App() {
   const hydratedRef = useRef(false);
   const restoredTournamentRef = useRef<string | null>(null);
   const requestRef = useRef(0);
+  const playerRequestRef = useRef(0);
+  const tournamentCacheRef = useRef<Record<string, Game[]>>({});
   const progressRef = useRef({ ply: 0, flipped: false });
   const progressSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -72,6 +82,7 @@ export default function App() {
     selectedTournamentId,
     search,
     playerSearch,
+    playerTimeframe,
     favourites,
     done,
     selectedGame,
@@ -82,6 +93,7 @@ export default function App() {
     selectedTournamentId,
     search,
     playerSearch,
+    playerTimeframe,
     favourites,
     done,
     selectedGame,
@@ -97,6 +109,7 @@ export default function App() {
       selectedTournamentId: latest.selectedTournamentId,
       search: latest.search,
       playerSearch: latest.playerSearch,
+      playerTimeframe: latest.playerTimeframe,
       favourites: latest.favourites,
       done: latest.done,
       lastGame: latest.selectedGame,
@@ -115,6 +128,7 @@ export default function App() {
         setActiveTab(saved.activeTab);
         setSearch(saved.search);
         setPlayerSearch(saved.playerSearch);
+        setPlayerTimeframe(saved.playerTimeframe);
         setSelectedTournamentId(saved.selectedTournamentId);
         restoredTournamentRef.current = saved.selectedTournamentId;
         setFavourites(saved.favourites);
@@ -151,6 +165,7 @@ export default function App() {
     selectedTournamentId,
     search,
     playerSearch,
+    playerTimeframe,
     favourites,
     done,
     selectedGame,
@@ -189,6 +204,9 @@ export default function App() {
         setProgress({ done: update.done, total: update.total });
       });
       if (requestRef.current !== requestId) return;
+      if (!result.offline) {
+        tournamentCacheRef.current[tournament.id] = result.games;
+      }
       setGames(result.games);
       setOffline(result.offline);
     } catch {
@@ -240,6 +258,141 @@ export default function App() {
       active = false;
     };
   }, [hydrated, loadTournament]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (activeTab !== 'players') {
+      playerRequestRef.current += 1;
+      setPlayerGames([]);
+      setPlayerSearching(false);
+      setPlayerSearchProgress({ done: 0, total: 0 });
+      return;
+    }
+    const query = playerSearch.trim();
+    if (!query) {
+      playerRequestRef.current += 1;
+      setPlayerGames([]);
+      setPlayerSearching(false);
+      setPlayerSearchProgress({ done: 0, total: 0 });
+      return;
+    }
+    let cancelled = false;
+    const requestId = playerRequestRef.current + 1;
+    playerRequestRef.current = requestId;
+    setPlayerGames([]);
+    setPlayerSearchProgress({ done: 0, total: 0 });
+    setPlayerSearching(true);
+    const timer = setTimeout(async () => {
+      if (cancelled || playerRequestRef.current !== requestId) return;
+      const daysByTimeframe: Record<PlayerTimeframe, number | null> = {
+        week: 7,
+        month3: 90,
+        year: 365,
+        all: null,
+      };
+      const days = daysByTimeframe[playerTimeframe];
+      const cutoff =
+        days == null ? null : Date.now() - days * 24 * 60 * 60 * 1000;
+      const normalizeDate = (value: number): number =>
+        value < 1e12 ? value * 1000 : value;
+      const eligibleTours = tours.filter((tour) => {
+        if (cutoff == null) return true;
+        const stamps: number[] = [];
+        if (Array.isArray(tour.tour.dates)) {
+          tour.tour.dates.forEach((value) => {
+            if (typeof value === 'number' && Number.isFinite(value)) {
+              stamps.push(normalizeDate(value));
+            }
+          });
+        }
+        (tour.tour.rounds || []).forEach((round) => {
+          if (typeof round.startsAt === 'number' && Number.isFinite(round.startsAt)) {
+            stamps.push(normalizeDate(round.startsAt));
+          }
+          if (
+            typeof round.finishedAt === 'number' &&
+            Number.isFinite(round.finishedAt)
+          ) {
+            stamps.push(normalizeDate(round.finishedAt));
+          }
+        });
+        if (stamps.length === 0) return true;
+        return Math.max(...stamps) >= cutoff;
+      });
+      const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const matchesPlayer = (game: Game): boolean => {
+        const white = game.white.toLowerCase();
+        const black = game.black.toLowerCase();
+        return (
+          tokens.every((token) => white.includes(token)) ||
+          tokens.every((token) => black.includes(token))
+        );
+      };
+      const seenIds: Record<string, boolean> = {};
+      const collected: Game[] = [];
+      const addMatches = (list: Game[]) => {
+        let added = false;
+        list.forEach((game) => {
+          if (seenIds[game.id] || !matchesPlayer(game)) return;
+          seenIds[game.id] = true;
+          collected.push(game);
+          added = true;
+        });
+        if (added) {
+          const sorted = collected
+            .slice()
+            .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+          setPlayerGames(sorted);
+        }
+      };
+      const queue: TournamentOption[] = [];
+      eligibleTours.forEach((tour) => {
+        const cached = tournamentCacheRef.current[tour.id];
+        if (cached) addMatches(cached);
+        else queue.push(tour);
+      });
+      const total = eligibleTours.length;
+      let done = total - queue.length;
+      setPlayerSearchProgress({ done, total });
+      if (queue.length === 0) {
+        if (!cancelled && playerRequestRef.current === requestId) {
+          setPlayerSearching(false);
+        }
+        return;
+      }
+      const worker = async () => {
+        while (!cancelled && playerRequestRef.current === requestId) {
+          const tournament = queue.shift();
+          if (!tournament) return;
+          try {
+            const result = await fetchTournamentGames(tournament);
+            const skipOfflineFallback =
+              result.offline && tournament.roundCount > 0;
+            if (!skipOfflineFallback) {
+              tournamentCacheRef.current[tournament.id] = result.games;
+              if (!cancelled && playerRequestRef.current === requestId) {
+                addMatches(result.games);
+              }
+            }
+          } catch {}
+          if (cancelled || playerRequestRef.current !== requestId) return;
+          done += 1;
+          setPlayerSearchProgress({ done, total });
+        }
+      };
+      const workerCount = Math.min(3, queue.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, () => worker())
+      );
+      if (!cancelled && playerRequestRef.current === requestId) {
+        setPlayerSearching(false);
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [hydrated, activeTab, playerSearch, playerTimeframe, tours]);
 
   const baseBoardTheme =
     boardThemes.find((theme) => theme.id === settings.boardThemeId) ||
@@ -387,6 +540,11 @@ export default function App() {
             onChangeSearch={setSearch}
             playerSearch={playerSearch}
             onChangePlayerSearch={setPlayerSearch}
+            playerTimeframe={playerTimeframe}
+            onChangePlayerTimeframe={setPlayerTimeframe}
+            playerGames={playerGames}
+            playerSearching={playerSearching}
+            playerSearchProgress={playerSearchProgress}
             favouriteGames={favourites}
             doneGames={done}
             boardTheme={boardTheme}
