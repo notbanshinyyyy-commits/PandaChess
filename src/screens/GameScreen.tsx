@@ -9,16 +9,32 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Chess } from 'chess.js';
 import Board from '../components/Board';
-import { annotateGame, formatEval } from '../chessAnalysis';
+import { analyzePosition, annotateGame, formatEval } from '../chessAnalysis';
 import { classColors, classGlyphs } from '../themes';
 import {
   BoardTheme,
+  EvalScore,
   Game,
   GameMove,
   MoveClass,
   PieceStyle,
 } from '../types';
+
+type LegalMove = {
+  from: string;
+  to: string;
+  san: string;
+  promotion?: 'q' | 'r' | 'b' | 'n';
+};
+
+const whiteShareForEval = (score: EvalScore | null | undefined): number => {
+  if (!score) return 0.5;
+  if (score.mate != null) return score.mate > 0 ? 1 : 0;
+  const clamped = Math.max(-1000, Math.min(1000, score.cp));
+  return 0.5 + clamped / 2000;
+};
 
 export type GameScreenProps = {
   game: Game;
@@ -96,7 +112,12 @@ const GameScreen: React.FC<GameScreenProps> = ({
   onOpenSettings,
 }) => {
   const { width } = useWindowDimensions();
-  const boardRequest = Math.min(Math.max(width - 32, 220), 420);
+  const evalBarWidth = 13;
+  const evalBarGap = 7;
+  const boardRequest = Math.min(
+    Math.max(width - 32 - evalBarWidth - evalBarGap, 210),
+    420
+  );
   const boardSize = Math.floor((boardRequest - 4) / 8) * 8 + 4;
   const [analyzed, setAnalyzed] = useState<Game | null>(null);
   const [analyzing, setAnalyzing] = useState(true);
@@ -106,6 +127,22 @@ const GameScreen: React.FC<GameScreenProps> = ({
       : 0
   );
   const [flipped, setFlipped] = useState(initialFlipped);
+  const [variationFen, setVariationFen] = useState<string | null>(null);
+  const [variationLastMove, setVariationLastMove] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+  const [variationSan, setVariationSan] = useState('');
+  const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [legalTargets, setLegalTargets] = useState<string[]>([]);
+
+  const resetVariation = () => {
+    setVariationFen(null);
+    setVariationLastMove(null);
+    setVariationSan('');
+    setSelectedSquare(null);
+    setLegalTargets([]);
+  };
 
   useEffect(() => {
     setAnalyzed(null);
@@ -116,6 +153,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
         : 0
     );
     setFlipped(initialFlipped);
+    setVariationFen(null);
+    setVariationLastMove(null);
+    setVariationSan('');
+    setSelectedSquare(null);
+    setLegalTargets([]);
     const timer = setTimeout(() => {
       const result = annotateGame(game);
       setAnalyzed(result);
@@ -134,20 +176,119 @@ const GameScreen: React.FC<GameScreenProps> = ({
     onProgress?.(safePly, flipped);
   }, [safePly, flipped, onProgress]);
   const fen = currentMove ? currentMove.fenAfter : active.initialFen;
-  const lastMove = currentMove
+  const displayFen = variationFen || fen;
+  const lastMove = variationLastMove
+    ? variationLastMove
+    : currentMove
     ? { from: currentMove.from, to: currentMove.to }
     : null;
+  const variationActive = variationFen != null;
   const moveBadge =
-    currentMove &&
-    (currentMove.classification === 'Brilliant' ||
-      currentMove.classification === 'Blunder')
+    currentMove && !variationActive
       ? { square: currentMove.to, classification: currentMove.classification }
       : null;
+  const positionAnalysis = useMemo(() => {
+    if (analyzing) return null;
+    try {
+      return analyzePosition(displayFen);
+    } catch {
+      return null;
+    }
+  }, [analyzing, displayFen]);
+  const bestSuggestion = positionAnalysis?.best || null;
+  const secondSuggestion = positionAnalysis?.second || null;
+  const evalScore = positionAnalysis?.evalScore || null;
+  const evalWhiteHeight = Math.round(
+    boardSize * whiteShareForEval(evalScore)
+  );
+  const arrowLineWidth = Math.max(4, Math.round(boardSize * 0.014));
+  const arrows =
+    positionAnalysis && !analyzing
+      ? [
+          ...(secondSuggestion
+            ? [
+                {
+                  from: secondSuggestion.from,
+                  to: secondSuggestion.to,
+                  color: '#7db7ff',
+                  opacity: 0.36,
+                  width: Math.max(3, Math.round(arrowLineWidth * 0.75)),
+                },
+              ]
+            : []),
+          ...(bestSuggestion
+            ? [
+                {
+                  from: bestSuggestion.from,
+                  to: bestSuggestion.to,
+                  color: '#2f80ed',
+                  opacity: 0.9,
+                  width: arrowLineWidth,
+                },
+              ]
+            : []),
+        ]
+      : [];
   const summary = active.summary;
   const resultLabel = active.result === '1/2-1/2' ? '\u00bd-\u00bd' : active.result || '*';
 
   const go = (nextPly: number) => {
+    resetVariation();
     setPly(Math.max(0, Math.min(totalPlies, nextPly)));
+  };
+
+  const handleSquarePress = (square: string) => {
+    if (analyzing) return;
+    let chess: Chess;
+    try {
+      chess = new Chess(displayFen);
+    } catch {
+      return;
+    }
+    let legal: LegalMove[] = [];
+    try {
+      legal = chess.moves({ verbose: true }) as unknown as LegalMove[];
+    } catch {
+      legal = [];
+    }
+    if (selectedSquare) {
+      const candidates = legal.filter(
+        (move) => move.from === selectedSquare && move.to === square
+      );
+      const chosen =
+        candidates.find((move) => move.promotion === 'q') || candidates[0];
+      if (chosen) {
+        try {
+          const next = new Chess(displayFen);
+          const played = next.move(
+            chosen.promotion
+              ? {
+                  from: chosen.from,
+                  to: chosen.to,
+                  promotion: chosen.promotion,
+                }
+              : { from: chosen.from, to: chosen.to }
+          );
+          if (!played) return;
+          setVariationFen(next.fen());
+          setVariationLastMove({ from: chosen.from, to: chosen.to });
+          setVariationSan(played.san || chosen.san);
+          setSelectedSquare(null);
+          setLegalTargets([]);
+        } catch {
+          return;
+        }
+        return;
+      }
+    }
+    const ownMoves = legal.filter((move) => move.from === square);
+    if (ownMoves.length > 0) {
+      setSelectedSquare(square);
+      setLegalTargets(Array.from(new Set(ownMoves.map((move) => move.to))));
+    } else {
+      setSelectedSquare(null);
+      setLegalTargets([]);
+    }
   };
 
   const headerLine = useMemo(
@@ -223,6 +364,84 @@ const GameScreen: React.FC<GameScreenProps> = ({
           ) : null}
         </View>
 
+        <View style={styles.topCoach}>
+          <View style={styles.analysisTitleRow}>
+            <Ionicons name="bulb-outline" size={15} color="#ffd166" />
+            <Text style={styles.analysisTitle}>
+              {variationActive
+                ? 'VARIATION COACH'
+                : currentMove
+                ? 'WHY THIS MOVE'
+                : 'BEST PLAN'}
+            </Text>
+          </View>
+          {analyzing ? (
+            <View style={styles.topCoachLoading}>
+              <ActivityIndicator color="#6ea8fe" size="small" />
+              <Text style={styles.topCoachLoadingText} numberOfLines={3}>
+                Rating every move and finding the best ideas. Use next and back
+                to review with the evaluation bar.
+              </Text>
+            </View>
+          ) : variationActive || !currentMove ? (
+            <>
+              <View style={styles.coachHeader}>
+                <ClassBadge cls="Best" compact />
+                <Text style={styles.coachMove} numberOfLines={1}>
+                  {bestSuggestion
+                    ? `Best: ${bestSuggestion.san}`
+                    : variationActive
+                    ? variationSan
+                      ? `Variation: ${variationSan}`
+                      : 'Your variation'
+                    : 'Starting position'}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {formatEval(evalScore)}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.coachWhy} numberOfLines={2}>
+                {bestSuggestion
+                  ? `Best plan: ${bestSuggestion.idea}. This is the strongest continuation to improve the position.`
+                  : variationActive
+                  ? 'No legal moves are available in this position.'
+                  : 'Step forward with Next or tap a move chip to see each move rating and explanation.'}
+              </Text>
+              {secondSuggestion ? (
+                <Text style={styles.coachVerdict} numberOfLines={2}>
+                  {`Second best: ${secondSuggestion.san} — ${secondSuggestion.idea}.`}
+                </Text>
+              ) : variationActive ? (
+                <Text style={styles.coachVerdict} numberOfLines={2}>
+                  Tap the blue pill on the board to reset and return to the game.
+                </Text>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <View style={styles.coachHeader}>
+                <ClassBadge cls={currentMove.classification} compact />
+                <Text style={styles.coachMove} numberOfLines={1}>
+                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {formatEval(evalScore || currentMove.evalAfter)}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.coachWhy} numberOfLines={3}>
+                {currentMove.why}
+              </Text>
+              <Text style={styles.coachVerdict} numberOfLines={2}>
+                {currentMove.verdict}
+              </Text>
+            </>
+          )}
+        </View>
+
         <View style={styles.reviewActions}>
           <Pressable
             style={[
@@ -271,39 +490,68 @@ const GameScreen: React.FC<GameScreenProps> = ({
           </Pressable>
         </View>
 
-        <View
-          style={{
-            width: boardSize,
-            height: boardSize,
-            alignSelf: 'center',
-            marginBottom: 10,
-          }}
-        >
-          <Board
-            fen={fen}
-            theme={boardTheme}
-            pieceStyle={pieceStyle}
-            size={boardSize}
-            lastMove={lastMove}
-            moveBadge={moveBadge}
-            flipped={flipped}
-            coordinates={showCoords}
-          />
-          {analyzing ? (
-            <View style={styles.analyzingOverlay}>
-              <ActivityIndicator color="#ffffff" size="large" />
-              <Text style={styles.analyzingText}>
-                Analyzing all {totalPlies} moves...
-              </Text>
-            </View>
-          ) : null}
-          {currentMove && !analyzing ? (
-            <View style={styles.plyPill}>
-              <Text style={styles.plyPillText}>
-                {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
-              </Text>
-            </View>
-          ) : null}
+        <View style={styles.boardRow}>
+          <View
+            style={[
+              styles.evalBar,
+              { width: evalBarWidth, height: boardSize, marginRight: evalBarGap },
+            ]}
+          >
+            <View
+              style={[
+                styles.evalBarWhite,
+                {
+                  height: evalWhiteHeight,
+                  top: flipped ? 0 : undefined,
+                  bottom: flipped ? undefined : 0,
+                },
+              ]}
+            />
+          </View>
+          <View style={{ width: boardSize, height: boardSize }}>
+            <Board
+              fen={displayFen}
+              theme={boardTheme}
+              pieceStyle={pieceStyle}
+              size={boardSize}
+              lastMove={lastMove}
+              moveBadge={moveBadge}
+              arrows={arrows}
+              onSquarePress={handleSquarePress}
+              selected={selectedSquare}
+              legalTargets={selectedSquare ? legalTargets : []}
+              flipped={flipped}
+              coordinates={showCoords}
+            />
+            {analyzing ? (
+              <View style={styles.analyzingOverlay}>
+                <ActivityIndicator color="#ffffff" size="large" />
+                <Text style={styles.analyzingText}>
+                  Analyzing all {totalPlies} moves...
+                </Text>
+              </View>
+            ) : null}
+            {currentMove && !analyzing ? (
+              <View style={styles.plyPill}>
+                <Text style={styles.plyPillText}>
+                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+                </Text>
+              </View>
+            ) : null}
+            {variationActive ? (
+              <Pressable
+                style={styles.variationPill}
+                onPress={resetVariation}
+                accessibilityLabel="Reset variation"
+              >
+                <Text style={styles.variationPillText} numberOfLines={1}>
+                  {variationSan
+                    ? `Variation: ${variationSan} \u00b7 Reset`
+                    : 'Variation \u00b7 Reset'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         <View style={styles.controlsRow}>
@@ -408,68 +656,6 @@ const GameScreen: React.FC<GameScreenProps> = ({
             );
           })}
         </ScrollView>
-
-        <View style={styles.analysisCard}>
-          <View style={styles.analysisTitleRow}>
-            <Ionicons name="bulb-outline" size={15} color="#ffd166" />
-            <Text style={styles.analysisTitle}>MOVE EXPLANATION</Text>
-          </View>
-          <Text style={styles.explanationHint}>
-            Every move gets a chess.com-style rating and a plain-English
-            explanation. Use the arrow controls under the board to review.
-          </Text>
-          {analyzing ? (
-            <View style={styles.analysisLoading}>
-              <ActivityIndicator color="#6ea8fe" size="small" />
-              <Text style={styles.analysisLoadingText}>
-                Generating the reason for every move and ranking blunders,
-                mistakes and brilliancies...
-              </Text>
-            </View>
-          ) : currentMove ? (
-            <>
-              <View style={styles.analysisHeader}>
-                <ClassBadge cls={currentMove.classification} />
-                <Text style={styles.analysisMove}>
-                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
-                </Text>
-                <View style={styles.evalChip}>
-                  <Text style={styles.evalChipText}>
-                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
-              <Text style={styles.whyText}>{currentMove.why}</Text>
-
-              <Text style={styles.whyLabel}>COACH VERDICT</Text>
-              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
-
-              <View style={styles.analysisFooter}>
-                <Text style={styles.sourceText}>
-                  {currentMove.evalSource === 'pgn'
-                    ? 'Evaluation: broadcast PGN annotation'
-                    : 'Evaluation: local heuristic estimate'}
-                </Text>
-                {currentMove.pgnComment ? (
-                  <Text style={styles.pgnComment}>
-                    Broadcast note: {currentMove.pgnComment}
-                  </Text>
-                ) : null}
-              </View>
-            </>
-          ) : (
-            <>
-              <Text style={styles.whyLabel}>STARTING POSITION</Text>
-              <Text style={styles.verdictText}>
-                {active.opening ? `${active.opening}. ` : ''}
-                Tap Next or any move chip to step through the game and see
-                each move's rating, idea, and verdict.
-              </Text>
-            </>
-          )}
-        </View>
 
         {summary ? (
           <View style={styles.summarySection}>
@@ -587,6 +773,89 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 44,
+  },
+  topCoach: {
+    height: 160,
+    backgroundColor: '#161c26',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#252f3e',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  topCoachLoading: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  topCoachLoadingText: {
+    color: '#aebbd0',
+    fontSize: 12,
+    lineHeight: 17,
+    marginLeft: 9,
+    flex: 1,
+  },
+  coachHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  coachMove: {
+    flex: 1,
+    color: '#f2f5f9',
+    fontSize: 14,
+    fontWeight: '800',
+    marginHorizontal: 6,
+  },
+  coachWhy: {
+    color: '#e4ecf6',
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginBottom: 4,
+  },
+  coachVerdict: {
+    color: '#aebdd0',
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  boardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  evalBar: {
+    backgroundColor: '#1b1e23',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#394252',
+    overflow: 'hidden',
+  },
+  evalBarWhite: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    backgroundColor: '#f2f0e8',
+  },
+  variationPill: {
+    position: 'absolute',
+    left: 8,
+    bottom: 8,
+    maxWidth: '70%',
+    backgroundColor: '#2d5fd8',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#6b9cff',
+    zIndex: 30,
+  },
+  variationPillText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
   },
   matchHeader: {
     marginBottom: 12,

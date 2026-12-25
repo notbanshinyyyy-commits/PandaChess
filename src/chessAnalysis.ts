@@ -123,6 +123,206 @@ export const staticEvalWhite = (chess: Chess): EvalScore => {
   return evalFromLocal(cp);
 };
 
+export type MoveSuggestion = {
+  from: string;
+  to: string;
+  san: string;
+  promotion?: string;
+  evalScore: EvalScore;
+  idea: string;
+};
+
+export type PositionAnalysis = {
+  evalScore: EvalScore;
+  best: MoveSuggestion | null;
+  second: MoveSuggestion | null;
+};
+
+type SearchMove = {
+  from: string;
+  to: string;
+  san: string;
+  piece?: string;
+  captured?: string;
+  promotion?: 'q' | 'r' | 'b' | 'n';
+  flags?: string;
+};
+
+const MATE_SEARCH_SCORE = 100000;
+
+const terminalSearchScore = (chess: Chess): number | null => {
+  if (chess.isCheckmate()) {
+    return chess.turn() === 'b' ? MATE_SEARCH_SCORE : -MATE_SEARCH_SCORE;
+  }
+  if (chess.isDraw()) return 0;
+  return null;
+};
+
+const searchScoreToEval = (score: number): EvalScore => {
+  if (Math.abs(score) >= 50000) {
+    const winning = score > 0;
+    return {
+      raw: 'search',
+      cp: winning ? 10000 : -10000,
+      mate: winning ? 1 : -1,
+      display: winning ? 'M1' : 'M-1',
+    };
+  }
+  return evalFromLocal(score);
+};
+
+const ideaForMove = (move: SearchMove): string => {
+  const parts: string[] = [];
+  if (move.flags?.includes('k') || move.flags?.includes('q')) {
+    parts.push('castles the king to safety');
+  } else if (move.promotion) {
+    parts.push(`promotes to a ${PIECE_NAMES[move.promotion] || 'piece'}`);
+  } else if (move.captured) {
+    parts.push(
+      `captures the ${PIECE_NAMES[move.captured] || 'piece'} and wins material`
+    );
+  } else if (move.piece === 'n') {
+    parts.push('activates the knight and improves central control');
+  } else if (move.piece === 'b') {
+    parts.push('opens a bishop diagonal and improves piece activity');
+  } else if (move.piece === 'q') {
+    parts.push('activates the queen toward a stronger square');
+  } else if (move.piece === 'r') {
+    parts.push('improves the rook activity');
+  } else if (move.piece === 'p') {
+    parts.push('gains space and strengthens the pawn structure');
+  } else if (move.piece === 'k') {
+    parts.push('improves king safety');
+  } else {
+    parts.push('improves the position');
+  }
+  if (move.san.includes('#')) parts.push('delivers checkmate');
+  else if (move.san.includes('+')) parts.push('gives check');
+  return parts.join(' and ');
+};
+
+type SearchCandidate = {
+  move: SearchMove;
+  san: string;
+  score: number;
+  idea: string;
+};
+
+const applySearchMove = (fen: string, move: SearchMove) => {
+  const chess = new Chess(fen);
+  try {
+    const played = chess.move(
+      move.promotion
+        ? { from: move.from, to: move.to, promotion: move.promotion }
+        : { from: move.from, to: move.to }
+    );
+    if (!played) return null;
+    return { chess, played };
+  } catch {
+    return null;
+  }
+};
+
+export const analyzePosition = (fen: string): PositionAnalysis => {
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return { evalScore: evalFromLocal(0), best: null, second: null };
+  }
+  const terminal = terminalSearchScore(chess);
+  if (terminal != null) {
+    return { evalScore: searchScoreToEval(terminal), best: null, second: null };
+  }
+  const fallbackEval = staticEvalWhite(chess);
+  const side = chess.turn();
+  let legalMoves: SearchMove[] = [];
+  try {
+    legalMoves = chess.moves({ verbose: true }) as unknown as SearchMove[];
+  } catch {
+    legalMoves = [];
+  }
+  if (legalMoves.length === 0) {
+    return { evalScore: fallbackEval, best: null, second: null };
+  }
+
+  const quick: SearchCandidate[] = [];
+  for (const move of legalMoves) {
+    const applied = applySearchMove(fen, move);
+    if (!applied) continue;
+    const termScore = terminalSearchScore(applied.chess);
+    const score =
+      termScore != null ? termScore : staticEvalWhite(applied.chess).cp;
+    quick.push({
+      move,
+      san: applied.played.san || move.san,
+      score,
+      idea: ideaForMove(move),
+    });
+  }
+  quick.sort((a, b) =>
+    side === 'w' ? b.score - a.score : a.score - b.score
+  );
+
+  const finalists = quick.slice(0, Math.min(6, quick.length));
+  const searched: SearchCandidate[] = finalists.map((candidate) => {
+    const applied = applySearchMove(fen, candidate.move);
+    if (!applied) return candidate;
+    const termScore = terminalSearchScore(applied.chess);
+    if (termScore != null) return { ...candidate, score: termScore };
+    let replies: SearchMove[] = [];
+    try {
+      replies = applied.chess.moves({ verbose: true }) as unknown as SearchMove[];
+    } catch {
+      replies = [];
+    }
+    if (replies.length === 0) {
+      const terminalReply = terminalSearchScore(applied.chess);
+      return {
+        ...candidate,
+        score: terminalReply != null ? terminalReply : candidate.score,
+      };
+    }
+    let bestReply =
+      side === 'w' ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+    const nextFen = applied.chess.fen();
+    for (const reply of replies) {
+      const replyApplied = applySearchMove(nextFen, reply);
+      if (!replyApplied) continue;
+      const leafTerminal = terminalSearchScore(replyApplied.chess);
+      const leafScore =
+        leafTerminal != null
+          ? leafTerminal
+          : staticEvalWhite(replyApplied.chess).cp;
+      if (side === 'w') bestReply = Math.min(bestReply, leafScore);
+      else bestReply = Math.max(bestReply, leafScore);
+    }
+    return {
+      ...candidate,
+      score: Number.isFinite(bestReply) ? bestReply : candidate.score,
+    };
+  });
+  searched.sort((a, b) =>
+    side === 'w' ? b.score - a.score : a.score - b.score
+  );
+
+  const toSuggestion = (candidate: SearchCandidate): MoveSuggestion => ({
+    from: candidate.move.from,
+    to: candidate.move.to,
+    san: candidate.san,
+    promotion: candidate.move.promotion,
+    evalScore: searchScoreToEval(candidate.score),
+    idea: candidate.idea,
+  });
+
+  const best = searched[0] ? toSuggestion(searched[0]) : null;
+  const second = searched[1] ? toSuggestion(searched[1]) : null;
+  const evalScore = searched[0]
+    ? searchScoreToEval(searched[0].score)
+    : fallbackEval;
+  return { evalScore, best, second };
+};
+
 export const evalForMoverPawns = (e: EvalScore | null, color: PieceColor): number => {
   if (!e) return 0;
   if (e.mate != null) {

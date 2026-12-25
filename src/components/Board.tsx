@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { classColors, classGlyphs } from '../themes';
 import { BoardTheme, MoveClass, PieceColor, PieceStyle } from '../types';
 
@@ -57,7 +57,16 @@ export type BoardProps = {
   size: number;
   lastMove?: { from: string; to: string } | null;
   moveBadge?: { square: string; classification: MoveClass } | null;
+  arrows?: {
+    from: string;
+    to: string;
+    color?: string;
+    opacity?: number;
+    width?: number;
+  }[];
+  onSquarePress?: (square: string) => void;
   selected?: string | null;
+  legalTargets?: string[];
   flipped?: boolean;
   coordinates?: boolean;
 };
@@ -134,7 +143,10 @@ const BoardComponent: React.FC<BoardProps> = ({
   size,
   lastMove,
   moveBadge,
+  arrows,
+  onSquarePress,
   selected,
+  legalTargets,
   flipped = false,
   coordinates = true,
 }) => {
@@ -148,6 +160,81 @@ const BoardComponent: React.FC<BoardProps> = ({
   const badgeSize = Math.max(14, Math.round(cell * 0.46));
   const badgeOutline = Math.max(2, Math.round(cell * 0.055));
   const usePieceImages = !!pieceStyle.imageBase && size >= 180;
+  const legalDotSize = Math.max(8, Math.round(cell * 0.28));
+  const legalBorder = Math.max(2, Math.round(cell * 0.06));
+  const arrowViews: React.ReactNode[] = [];
+  if (arrows && arrows.length > 0) {
+    const indexBySquare: Record<string, number> = {};
+    cells.forEach((entry, idx) => {
+      indexBySquare[entry.square] = idx;
+    });
+    arrows.forEach((arrow, arrowIdx) => {
+      const startIdx = indexBySquare[arrow.from];
+      const endIdx = indexBySquare[arrow.to];
+      if (startIdx == null || endIdx == null) return;
+      const x1 = ((startIdx % 8) + 0.5) * cell;
+      const y1 = (Math.floor(startIdx / 8) + 0.5) * cell;
+      const x2 = ((endIdx % 8) + 0.5) * cell;
+      const y2 = (Math.floor(endIdx / 8) + 0.5) * cell;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const length = Math.sqrt(dx * dx + dy * dy);
+      if (length <= 0) return;
+      const angle = Math.atan2(dy, dx);
+      const angleDeg = (angle * 180) / Math.PI;
+      const width = arrow.width ?? Math.max(4, cell * 0.11);
+      const color = arrow.color || '#2f80ed';
+      const opacity = arrow.opacity ?? 0.8;
+      arrowViews.push(
+        <View
+          key={`arrow-shaft-${arrowIdx}`}
+          pointerEvents="none"
+          style={[
+            styles.arrowLine,
+            {
+              left: (x1 + x2) / 2 - length / 2,
+              top: (y1 + y2) / 2 - width / 2,
+              width: length,
+              height: width,
+              borderRadius: width / 2,
+              backgroundColor: color,
+              opacity,
+              transform: [{ rotate: `${angleDeg}deg` }],
+            },
+          ]}
+        />
+      );
+      const headLength = Math.max(7, cell * 0.24);
+      const spread = Math.PI / 6;
+      [angle - spread, angle + spread].forEach((headAngle, headIdx) => {
+        const hx = x2 - headLength * Math.cos(headAngle);
+        const hy = y2 - headLength * Math.sin(headAngle);
+        const hdx = x2 - hx;
+        const hdy = y2 - hy;
+        const headDist = Math.sqrt(hdx * hdx + hdy * hdy);
+        const headDeg = (Math.atan2(hdy, hdx) * 180) / Math.PI;
+        arrowViews.push(
+          <View
+            key={`arrow-head-${arrowIdx}-${headIdx}`}
+            pointerEvents="none"
+            style={[
+              styles.arrowLine,
+              {
+                left: (hx + x2) / 2 - headDist / 2,
+                top: (hy + y2) / 2 - width / 2,
+                width: headDist,
+                height: width,
+                borderRadius: width / 2,
+                backgroundColor: color,
+                opacity,
+                transform: [{ rotate: `${headDeg}deg` }],
+              },
+            ]}
+          />
+        );
+      });
+    });
+  }
 
   return (
     <View
@@ -169,6 +256,8 @@ const BoardComponent: React.FC<BoardProps> = ({
           const isLast =
             !!lastMove && (lastMove.from === entry.square || lastMove.to === entry.square);
           const isSelected = selected === entry.square;
+          const isLegalTarget =
+            !!legalTargets && legalTargets.includes(entry.square);
           const entryColor = entry.color;
           const entryType = entry.type;
           let glyph = '';
@@ -208,6 +297,32 @@ const BoardComponent: React.FC<BoardProps> = ({
                 <View
                   pointerEvents="none"
                   style={[styles.overlay, { backgroundColor: theme.lastMove }]}
+                />
+              ) : null}
+              {isLegalTarget ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.legalTarget,
+                    glyph
+                      ? {
+                          top: 0,
+                          left: 0,
+                          width: cell,
+                          height: cell,
+                          borderRadius: 2,
+                          borderWidth: legalBorder,
+                          borderColor: 'rgba(47, 128, 237, 0.85)',
+                        }
+                      : {
+                          top: (cell - legalDotSize) / 2,
+                          left: (cell - legalDotSize) / 2,
+                          width: legalDotSize,
+                          height: legalDotSize,
+                          borderRadius: legalDotSize / 2,
+                          backgroundColor: 'rgba(47, 128, 237, 0.48)',
+                        },
+                  ]}
                 />
               ) : null}
               {glyph ? (
@@ -278,9 +393,27 @@ const BoardComponent: React.FC<BoardProps> = ({
                   </View>
                 </>
               ) : null}
+              {onSquarePress ? (
+                <Pressable
+                  onPress={() => onSquarePress(entry.square)}
+                  style={styles.cellTap}
+                  accessibilityLabel={`Square ${entry.square}`}
+                />
+              ) : null}
             </View>
           );
         })}
+        {arrowViews.length > 0 ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.arrowLayer,
+              { width: cell * 8, height: cell * 8 },
+            ]}
+          >
+            {arrowViews}
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -298,6 +431,7 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    position: 'relative',
   },
   cell: {
     alignItems: 'center',
@@ -305,6 +439,23 @@ const styles = StyleSheet.create({
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
+  },
+  legalTarget: {
+    position: 'absolute',
+    zIndex: 2,
+  },
+  cellTap: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 10,
+  },
+  arrowLayer: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    zIndex: 20,
+  },
+  arrowLine: {
+    position: 'absolute',
   },
   piece: {
     fontWeight: '700',
