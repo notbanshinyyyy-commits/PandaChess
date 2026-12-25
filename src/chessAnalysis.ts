@@ -171,6 +171,12 @@ const searchScoreToEval = (score: number): EvalScore => {
   return evalFromLocal(score);
 };
 
+export const evaluateChess = (chess: Chess): EvalScore => {
+  const terminal = terminalSearchScore(chess);
+  if (terminal != null) return searchScoreToEval(terminal);
+  return staticEvalWhite(chess);
+};
+
 const ideaForMove = (move: SearchMove): string => {
   const parts: string[] = [];
   if (move.flags?.includes('k') || move.flags?.includes('q')) {

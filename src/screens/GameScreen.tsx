@@ -11,7 +11,14 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Chess } from 'chess.js';
 import Board from '../components/Board';
-import { analyzePosition, annotateGame, formatEval } from '../chessAnalysis';
+import {
+  analyzePosition,
+  annotateGame,
+  classifyMove,
+  detectFeatures,
+  evaluateChess,
+  formatEval,
+} from '../chessAnalysis';
 import { classColors, classGlyphs } from '../themes';
 import {
   BoardTheme,
@@ -26,6 +33,9 @@ type LegalMove = {
   from: string;
   to: string;
   san: string;
+  piece?: string;
+  captured?: string;
+  flags?: string;
   promotion?: 'q' | 'r' | 'b' | 'n';
 };
 
@@ -133,6 +143,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
     to: string;
   } | null>(null);
   const [variationSan, setVariationSan] = useState('');
+  const [variationBadge, setVariationBadge] = useState<MoveClass | null>(null);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [legalTargets, setLegalTargets] = useState<string[]>([]);
 
@@ -140,6 +151,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
     setVariationFen(null);
     setVariationLastMove(null);
     setVariationSan('');
+    setVariationBadge(null);
     setSelectedSquare(null);
     setLegalTargets([]);
   };
@@ -156,6 +168,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
     setVariationFen(null);
     setVariationLastMove(null);
     setVariationSan('');
+    setVariationBadge(null);
     setSelectedSquare(null);
     setLegalTargets([]);
     const timer = setTimeout(() => {
@@ -184,7 +197,12 @@ const GameScreen: React.FC<GameScreenProps> = ({
     : null;
   const variationActive = variationFen != null;
   const moveBadge =
-    currentMove && !variationActive
+    variationActive && variationBadge && variationLastMove
+      ? {
+          square: variationLastMove.to,
+          classification: variationBadge,
+        }
+      : currentMove && !variationActive
       ? { square: currentMove.to, classification: currentMove.classification }
       : null;
   const positionAnalysis = useMemo(() => {
@@ -270,9 +288,41 @@ const GameScreen: React.FC<GameScreenProps> = ({
               : { from: chosen.from, to: chosen.to }
           );
           if (!played) return;
-          setVariationFen(next.fen());
+          const playedSan = played.san || chosen.san;
+          const nextFen = next.fen();
+          const beforeEval = evaluateChess(chess);
+          const afterEval = evaluateChess(next);
+          const fullMove = parseInt(displayFen.split(' ')[5] || '1', 10) || 1;
+          const ratedMove: GameMove = {
+            ply: safePly + 1,
+            moveNumber: fullMove,
+            color: chess.turn(),
+            san: playedSan,
+            from: chosen.from,
+            to: chosen.to,
+            piece: chosen.piece || 'p',
+            captured: chosen.captured,
+            promotion: chosen.promotion,
+            flags: chosen.flags || '',
+            gaveCheck: playedSan.includes('+') || playedSan.includes('#'),
+            checkmate: next.isCheckmate(),
+            fenAfter: nextFen,
+            evalBefore: beforeEval,
+            evalAfter: afterEval,
+            evalSource: 'local',
+            classification: 'Good',
+            why: '',
+            verdict: '',
+            coach: '',
+          };
+          const features = detectFeatures(ratedMove, undefined);
+          const rated =
+            classifyMove(ratedMove, beforeEval, afterEval, null, features)
+              .classification;
+          setVariationFen(nextFen);
           setVariationLastMove({ from: chosen.from, to: chosen.to });
-          setVariationSan(played.san || chosen.san);
+          setVariationSan(playedSan);
+          setVariationBadge(rated);
           setSelectedSquare(null);
           setLegalTargets([]);
         } catch {
