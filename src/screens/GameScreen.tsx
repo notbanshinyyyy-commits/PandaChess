@@ -1,0 +1,885 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Board from '../components/Board';
+import { annotateGame, formatEval } from '../chessAnalysis';
+import { classColors, classGlyphs } from '../themes';
+import {
+  BoardTheme,
+  Game,
+  GameMove,
+  MoveClass,
+  PieceStyle,
+} from '../types';
+
+export type GameScreenProps = {
+  game: Game;
+  boardTheme: BoardTheme;
+  pieceStyle: PieceStyle;
+  showCoords: boolean;
+  onBack: () => void;
+  onOpenSettings: () => void;
+};
+
+const ClassBadge: React.FC<{ cls: MoveClass; compact?: boolean }> = ({
+  cls,
+  compact = false,
+}) => (
+  <View
+    style={[
+      styles.classBadge,
+      { backgroundColor: classColors[cls] },
+      compact && styles.classBadgeCompact,
+    ]}
+  >
+    <Text style={[styles.classBadgeText, compact && styles.classBadgeTextCompact]}>
+      {classGlyphs[cls]} {cls}
+    </Text>
+  </View>
+);
+
+const MiniCounts: React.FC<{ counts: Record<MoveClass, number> }> = ({ counts }) => {
+  const order: MoveClass[] = [
+    'Brilliant',
+    'Great',
+    'Miss',
+    'Blunder',
+    'Mistake',
+    'Inaccuracy',
+  ];
+  const items = order.filter((cls) => (counts[cls] || 0) > 0);
+  if (items.length === 0) {
+    return <Text style={styles.miniCountsEmpty}>No major errors</Text>;
+  }
+  return (
+    <View style={styles.miniCountsRow}>
+      {items.map((cls) => (
+        <View key={cls} style={styles.miniCountItem}>
+          <View style={[styles.miniCountDot, { backgroundColor: classColors[cls] }]} />
+          <Text style={styles.miniCountText}>
+            {cls} {counts[cls]}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+};
+
+const GameScreen: React.FC<GameScreenProps> = ({
+  game,
+  boardTheme,
+  pieceStyle,
+  showCoords,
+  onBack,
+  onOpenSettings,
+}) => {
+  const { width } = useWindowDimensions();
+  const boardRequest = Math.min(Math.max(width - 32, 220), 420);
+  const boardSize = Math.floor((boardRequest - 4) / 8) * 8 + 4;
+  const [analyzed, setAnalyzed] = useState<Game | null>(null);
+  const [analyzing, setAnalyzing] = useState(true);
+  const [ply, setPly] = useState(game.moves.length);
+  const [flipped, setFlipped] = useState(false);
+
+  useEffect(() => {
+    setAnalyzed(null);
+    setAnalyzing(true);
+    setPly(game.moves.length);
+    setFlipped(false);
+    const timer = setTimeout(() => {
+      const result = annotateGame(game);
+      setAnalyzed(result);
+      setAnalyzing(false);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [game]);
+
+  const active = analyzed || game;
+  const moves = active.moves;
+  const totalPlies = moves.length;
+  const safePly = Math.max(0, Math.min(ply, totalPlies));
+  const currentMove: GameMove | null = safePly > 0 ? moves[safePly - 1] : null;
+  const fen = currentMove ? currentMove.fenAfter : active.initialFen;
+  const lastMove = currentMove
+    ? { from: currentMove.from, to: currentMove.to }
+    : null;
+  const summary = active.summary;
+  const resultLabel = active.result === '1/2-1/2' ? '\u00bd-\u00bd' : active.result || '*';
+
+  const go = (nextPly: number) => {
+    setPly(Math.max(0, Math.min(totalPlies, nextPly)));
+  };
+
+  const headerLine = useMemo(
+    () =>
+      [active.location, active.date, active.round]
+        .filter(Boolean)
+        .join(' \u00b7 '),
+    [active.location, active.date, active.round]
+  );
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.topBar}>
+        <Pressable
+          style={({ pressed }) => [styles.topButton, pressed && styles.pressed]}
+          onPress={onBack}
+        >
+          <Text style={styles.topButtonText}>{'\u2039 Games'}</Text>
+        </Pressable>
+        <Text style={styles.topTitle}>Game analysis</Text>
+        <Pressable
+          style={({ pressed }) => [styles.topButton, pressed && styles.pressed]}
+          onPress={onOpenSettings}
+        >
+          <Text style={styles.topButtonText}>Board</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.matchHeader}>
+          <Text style={styles.eventName} numberOfLines={2}>
+            {active.broadcastName || active.event}
+          </Text>
+          {headerLine ? (
+            <Text style={styles.eventMeta} numberOfLines={1}>
+              {headerLine}
+            </Text>
+          ) : null}
+          <View style={styles.playersRow}>
+            <View style={styles.playerSide}>
+              <View style={[styles.sideDot, styles.whiteSideDot]} />
+              <Text style={styles.playerName} numberOfLines={1}>
+                {active.white}
+                {active.whiteElo ? ` (${active.whiteElo})` : ''}
+              </Text>
+            </View>
+            <View style={styles.resultBox}>
+              <Text style={styles.resultText}>{resultLabel}</Text>
+            </View>
+            <View style={[styles.playerSide, styles.playerSideRight]}>
+              <View style={[styles.sideDot, styles.blackSideDot]} />
+              <Text style={[styles.playerName, styles.playerNameRight]} numberOfLines={1}>
+                {active.black}
+                {active.blackElo ? ` (${active.blackElo})` : ''}
+              </Text>
+            </View>
+          </View>
+          {active.eco || active.opening ? (
+            <Text style={styles.openingText} numberOfLines={1}>
+              {[active.eco, active.opening].filter(Boolean).join(' \u00b7 ')}
+            </Text>
+          ) : null}
+        </View>
+
+        <View
+          style={{
+            width: boardSize,
+            height: boardSize,
+            alignSelf: 'center',
+            marginBottom: 10,
+          }}
+        >
+          <Board
+            fen={fen}
+            theme={boardTheme}
+            pieceStyle={pieceStyle}
+            size={boardSize}
+            lastMove={lastMove}
+            flipped={flipped}
+            coordinates={showCoords}
+          />
+          {analyzing ? (
+            <View style={styles.analyzingOverlay}>
+              <ActivityIndicator color="#ffffff" size="large" />
+              <Text style={styles.analyzingText}>
+                Analyzing all {totalPlies} moves...
+              </Text>
+            </View>
+          ) : null}
+          {currentMove && !analyzing ? (
+            <View style={styles.plyPill}>
+              <Text style={styles.plyPillText}>
+                {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.controlsRow}>
+          <Pressable
+            style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
+            onPress={() => go(0)}
+            disabled={safePly === 0}
+          >
+            <Text style={styles.controlText}>Start</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
+            onPress={() => go(safePly - 1)}
+            disabled={safePly === 0}
+          >
+            <Text style={styles.controlText}>Back</Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.controlButton,
+              styles.controlPrimary,
+              safePly >= totalPlies && styles.controlDisabled,
+            ]}
+            onPress={() => go(safePly + 1)}
+            disabled={safePly >= totalPlies}
+          >
+            <Text style={[styles.controlText, styles.controlPrimaryText]}>Next</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.controlButton, safePly >= totalPlies && styles.controlDisabled]}
+            onPress={() => go(totalPlies)}
+            disabled={safePly >= totalPlies}
+          >
+            <Text style={styles.controlText}>End</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.controlButton, flipped && styles.controlActive]}
+            onPress={() => setFlipped(!flipped)}
+          >
+            <Text style={styles.controlText}>Flip</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.plyCounter}>
+          Ply {safePly} of {totalPlies}
+          {flipped ? ' \u00b7 Black side at bottom' : ' \u00b7 White side at bottom'}
+        </Text>
+
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          style={styles.moveStripWrap}
+          contentContainerStyle={styles.moveStrip}
+        >
+          {moves.map((move) => {
+            const activeMove = move.ply === safePly;
+            const clsColor = classColors[move.classification] || '#5b6575';
+            return (
+              <Pressable
+                key={move.ply}
+                onPress={() => go(move.ply)}
+                style={[
+                  styles.moveChip,
+                  { borderBottomColor: clsColor },
+                  activeMove && { backgroundColor: clsColor, borderColor: clsColor },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.moveChipNum,
+                    activeMove && styles.moveChipActiveText,
+                  ]}
+                >
+                  {`${move.moveNumber}${move.color === 'w' ? '.' : '...'}`}
+                </Text>
+                <Text
+                  style={[
+                    styles.moveChipSan,
+                    activeMove && styles.moveChipActiveText,
+                  ]}
+                >
+                  {move.san}
+                </Text>
+                <Text
+                  style={[
+                    styles.moveChipGlyph,
+                    { color: activeMove ? '#10151b' : clsColor },
+                  ]}
+                >
+                  {classGlyphs[move.classification]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <View style={styles.analysisCard}>
+          {analyzing ? (
+            <View style={styles.analysisLoading}>
+              <ActivityIndicator color="#6ea8fe" size="small" />
+              <Text style={styles.analysisLoadingText}>
+                Generating the reason for every move and ranking blunders,
+                mistakes and brilliancies...
+              </Text>
+            </View>
+          ) : currentMove ? (
+            <>
+              <View style={styles.analysisHeader}>
+                <ClassBadge cls={currentMove.classification} />
+                <Text style={styles.analysisMove}>
+                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
+              <Text style={styles.whyText}>{currentMove.why}</Text>
+
+              <Text style={styles.whyLabel}>COACH VERDICT</Text>
+              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
+
+              <View style={styles.analysisFooter}>
+                <Text style={styles.sourceText}>
+                  {currentMove.evalSource === 'pgn'
+                    ? 'Evaluation: broadcast PGN annotation'
+                    : 'Evaluation: local heuristic estimate'}
+                </Text>
+                {currentMove.pgnComment ? (
+                  <Text style={styles.pgnComment}>
+                    Broadcast note: {currentMove.pgnComment}
+                  </Text>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.whyLabel}>STARTING POSITION</Text>
+              <Text style={styles.verdictText}>
+                {active.opening ? `${active.opening}. ` : ''}
+                Tap Next or any move chip to step through the game. Every move
+                gets a chess.com-style label and a plain-English explanation.
+              </Text>
+            </>
+          )}
+        </View>
+
+        {summary ? (
+          <View style={styles.summarySection}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Game report</Text>
+              <Text style={styles.sectionSub}>{totalPlies} moves analyzed</Text>
+            </View>
+
+            <View style={styles.accuracyRow}>
+              <View style={styles.accuracyCard}>
+                <Text style={styles.accuracySide} numberOfLines={1}>
+                  White {'\u00b7'} {active.white}
+                </Text>
+                <Text style={styles.accuracyValue}>{summary.whiteAccuracy}%</Text>
+                <Text style={styles.accuracySub}>accuracy</Text>
+                <MiniCounts counts={summary.whiteCounts} />
+              </View>
+              <View style={styles.accuracyCard}>
+                <Text style={styles.accuracySide} numberOfLines={1}>
+                  Black {'\u00b7'} {active.black}
+                </Text>
+                <Text style={styles.accuracyValue}>{summary.blackAccuracy}%</Text>
+                <Text style={styles.accuracySub}>accuracy</Text>
+                <MiniCounts counts={summary.blackCounts} />
+              </View>
+            </View>
+
+            {summary.keyMoments.length > 0 ? (
+              <>
+                <Text style={styles.keyTitle}>Key moments</Text>
+                <View style={styles.keyList}>
+                  {summary.keyMoments.map((km) => (
+                    <Pressable
+                      key={km.ply}
+                      onPress={() => go(km.ply)}
+                      style={[
+                        styles.keyChip,
+                        { borderColor: classColors[km.classification] },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.keyGlyphBox,
+                          { backgroundColor: classColors[km.classification] },
+                        ]}
+                      >
+                        <Text style={styles.keyGlyph}>
+                          {classGlyphs[km.classification]}
+                        </Text>
+                      </View>
+                      <Text style={styles.keyMove}>
+                        {`${km.moveNumber}${km.color === 'w' ? '.' : '...'} ${km.san}`}
+                      </Text>
+                      <Text style={styles.keyClass}>{km.classification}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            ) : null}
+
+            <Text style={styles.legendNote}>
+              Labels: !! Brilliant, ! Great, star Best, ?! Inaccuracy, ? Mistake,
+              ?? Blunder, X Miss. Accuracy is estimated from evaluation loss per
+              move (Book moves excluded).
+            </Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#0e1116',
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1b212b',
+  },
+  topButton: {
+    backgroundColor: '#1a212c',
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: '#283241',
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  topButtonText: {
+    color: '#d7e3f5',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  topTitle: {
+    color: '#f2f5f9',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 44,
+  },
+  matchHeader: {
+    marginBottom: 12,
+  },
+  eventName: {
+    color: '#f3f6fa',
+    fontSize: 16,
+    fontWeight: '800',
+    lineHeight: 21,
+  },
+  eventMeta: {
+    color: '#8a97a9',
+    fontSize: 11,
+    marginTop: 3,
+  },
+  playersRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 9,
+  },
+  playerSide: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  playerSideRight: {
+    justifyContent: 'flex-end',
+  },
+  sideDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    marginRight: 6,
+  },
+  whiteSideDot: {
+    backgroundColor: '#f4f1e8',
+    borderColor: '#9a978c',
+  },
+  blackSideDot: {
+    backgroundColor: '#121212',
+    borderColor: '#77808d',
+  },
+  playerName: {
+    color: '#dbe3ed',
+    fontSize: 12.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  playerNameRight: {
+    textAlign: 'right',
+  },
+  resultBox: {
+    backgroundColor: '#212a36',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    marginHorizontal: 6,
+    borderWidth: 1,
+    borderColor: '#354153',
+  },
+  resultText: {
+    color: '#f4f7fb',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  openingText: {
+    color: '#788598',
+    fontSize: 11,
+    marginTop: 6,
+  },
+  analyzingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(8, 11, 16, 0.74)',
+    borderRadius: 6,
+  },
+  analyzingText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 8,
+  },
+  plyPill: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    backgroundColor: 'rgba(9, 12, 16, 0.84)',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  plyPillText: {
+    color: '#f4f7fb',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    marginTop: 2,
+  },
+  controlButton: {
+    flex: 1,
+    marginHorizontal: 3,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#1a212c',
+    borderWidth: 1,
+    borderColor: '#293342',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  controlDisabled: {
+    opacity: 0.34,
+  },
+  controlPrimary: {
+    backgroundColor: '#2d5fd8',
+    borderColor: '#4274ec',
+  },
+  controlActive: {
+    backgroundColor: '#263a5c',
+    borderColor: '#4d7fd8',
+  },
+  controlText: {
+    color: '#dce6f5',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  controlPrimaryText: {
+    color: '#ffffff',
+  },
+  plyCounter: {
+    color: '#7c8899',
+    fontSize: 10.5,
+    textAlign: 'center',
+    marginTop: 7,
+    marginBottom: 10,
+  },
+  moveStripWrap: {
+    marginHorizontal: -16,
+    marginBottom: 12,
+  },
+  moveStrip: {
+    paddingHorizontal: 16,
+    paddingVertical: 2,
+  },
+  moveChip: {
+    minWidth: 52,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: '#181e28',
+    borderWidth: 1,
+    borderColor: '#283141',
+    borderBottomWidth: 3,
+    alignItems: 'center',
+    marginRight: 7,
+  },
+  moveChipNum: {
+    color: '#7f8b9c',
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  moveChipSan: {
+    color: '#e8eef7',
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  moveChipGlyph: {
+    fontSize: 8.5,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  moveChipActiveText: {
+    color: '#10151b',
+  },
+  analysisCard: {
+    backgroundColor: '#161c26',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#252f3e',
+    marginBottom: 16,
+  },
+  analysisLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  analysisLoadingText: {
+    color: '#aebbd0',
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginLeft: 10,
+    flex: 1,
+  },
+  analysisHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    marginBottom: 12,
+  },
+  classBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginRight: 8,
+  },
+  classBadgeCompact: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  classBadgeText: {
+    color: '#10151b',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  classBadgeTextCompact: {
+    fontSize: 9.5,
+  },
+  analysisMove: {
+    color: '#f2f5f9',
+    fontSize: 15,
+    fontWeight: '800',
+    marginRight: 8,
+  },
+  evalChip: {
+    backgroundColor: '#212b39',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#314055',
+  },
+  evalChipText: {
+    color: '#bcd0ec',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  whyLabel: {
+    color: '#7f8da1',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  whyText: {
+    color: '#e6edf7',
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  verdictText: {
+    color: '#cbd6e5',
+    fontSize: 13,
+    lineHeight: 19.5,
+  },
+  analysisFooter: {
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#232c39',
+    paddingTop: 8,
+  },
+  sourceText: {
+    color: '#7f8da1',
+    fontSize: 10.5,
+  },
+  pgnComment: {
+    color: '#94a2b6',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 4,
+    fontStyle: 'italic',
+  },
+  summarySection: {
+    marginBottom: 10,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 9,
+  },
+  sectionTitle: {
+    color: '#f1f5f9',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  sectionSub: {
+    color: '#7f8da1',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  accuracyRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  accuracyCard: {
+    flex: 1,
+    backgroundColor: '#161c26',
+    borderRadius: 13,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#252f3e',
+  },
+  accuracySide: {
+    color: '#9aa7b8',
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  accuracyValue: {
+    color: '#f4f8fc',
+    fontSize: 26,
+    fontWeight: '900',
+  },
+  accuracySub: {
+    color: '#7f8da1',
+    fontSize: 10,
+    marginBottom: 8,
+  },
+  miniCountsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  miniCountItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 8,
+    marginBottom: 3,
+  },
+  miniCountDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    marginRight: 4,
+  },
+  miniCountText: {
+    color: '#b9c5d6',
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  miniCountsEmpty: {
+    color: '#7f8da1',
+    fontSize: 10,
+    fontStyle: 'italic',
+  },
+  keyTitle: {
+    color: '#dfe7f2',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 7,
+    marginTop: 2,
+  },
+  keyList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginBottom: 4,
+  },
+  keyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#161c26',
+    borderRadius: 10,
+    paddingLeft: 3,
+    paddingRight: 9,
+    paddingVertical: 4,
+    borderWidth: 1,
+    marginRight: 7,
+    marginBottom: 7,
+  },
+  keyGlyphBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  keyGlyph: {
+    color: '#10151b',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  keyMove: {
+    color: '#e8eef7',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  keyClass: {
+    color: '#8a97a9',
+    fontSize: 10,
+    marginLeft: 6,
+    fontWeight: '600',
+  },
+  legendNote: {
+    color: '#667383',
+    fontSize: 10,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+});
+
+export default GameScreen;

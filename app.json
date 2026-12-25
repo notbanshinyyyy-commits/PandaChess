@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "BandauChess",
+    "slug": "bandauchess",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0e1116"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bandauchess.app"
+    },
+    "android": {
+      "package": "com.bandauchess.app",
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}
