@@ -265,9 +265,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.tournamentBlock}>
           <Text style={styles.fieldLabel}>TOURNAMENT</Text>
           <Pressable
-            style={[
+            style={({ pressed }) => [
               styles.dropdownButton,
               dropdownOpen && styles.dropdownButtonOpen,
+              pressed && tournaments.length > 0 && styles.buttonPressed,
             ]}
             onPress={() => setDropdownOpen((open) => !open)}
             disabled={tournaments.length === 0}
@@ -308,9 +309,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
                   return (
                     <Pressable
                       key={tournament.id}
-                      style={[
+                      style={({ pressed }) => [
                         styles.dropdownItem,
                         selected && styles.dropdownItemSelected,
+                        pressed && styles.buttonPressed,
                       ]}
                       onPress={() => {
                         setDropdownOpen(false);
@@ -374,7 +376,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             {playerSearch.length > 0 ? (
               <Pressable
                 onPress={() => onChangePlayerSearch('')}
-                style={styles.searchClear}
+                style={({ pressed }) => [
+                  styles.searchClear,
+                  pressed && styles.buttonPressed,
+                ]}
                 accessibilityLabel="Clear player search"
               >
                 <Ionicons name="close-circle" size={18} color="#8b99ac" />
@@ -389,9 +394,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <Pressable
                     key={option.id}
-                    style={[
+                    style={({ pressed }) => [
                       styles.timeframeChip,
                       selected && styles.timeframeChipActive,
+                      pressed && styles.buttonPressed,
                     ]}
                     onPress={() => onChangePlayerTimeframe(option.id)}
                   >
@@ -437,7 +443,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
           {search.length > 0 ? (
             <Pressable
               onPress={() => onChangeSearch('')}
-              style={styles.searchClear}
+              style={({ pressed }) => [
+                styles.searchClear,
+                pressed && styles.buttonPressed,
+              ]}
               accessibilityLabel="Clear search"
             >
               <Ionicons name="close-circle" size={18} color="#8b99ac" />
@@ -531,7 +540,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
               {`No player in this time frame matches "${playerQuery}". Check the spelling, try a last name, or choose a wider time frame.`}
             </Text>
             <Pressable
-              style={styles.emptyButton}
+              style={({ pressed }) => [
+                styles.emptyButton,
+                pressed && styles.buttonPressed,
+              ]}
               onPress={() => onChangePlayerSearch('')}
             >
               <Text style={styles.emptyButtonText}>Clear player search</Text>
@@ -549,7 +561,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             Try another player, tournament, opening, or result.
           </Text>
           <Pressable
-            style={styles.emptyButton}
+            style={({ pressed }) => [
+              styles.emptyButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => onChangeSearch('')}
           >
             <Text style={styles.emptyButtonText}>Clear search</Text>
@@ -570,7 +585,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             Open any game, review the moves, and tap Done to keep it here.
           </Text>
           <Pressable
-            style={styles.emptyButton}
+            style={({ pressed }) => [
+              styles.emptyButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => onChangeTab('games')}
           >
             <Text style={styles.emptyButtonText}>Browse games</Text>
@@ -588,7 +606,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             Favourites.
           </Text>
           <Pressable
-            style={styles.emptyButton}
+            style={({ pressed }) => [
+              styles.emptyButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => onChangeTab('games')}
           >
             <Text style={styles.emptyButtonText}>Browse games</Text>
@@ -607,7 +628,13 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             ? 'This tournament may not have started yet or has no published games.'
             : "Refresh to fetch this tournament's games again."}
         </Text>
-        <Pressable style={styles.emptyButton} onPress={onRefresh}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.emptyButton,
+            pressed && styles.buttonPressed,
+          ]}
+          onPress={onRefresh}
+        >
           <Text style={styles.emptyButtonText}>Try again</Text>
         </Pressable>
       </View>
@@ -662,7 +689,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
             return (
               <Pressable
                 key={tab.id}
-                style={[styles.tabItem, selected && styles.tabItemActive]}
+                style={({ pressed }) => [
+                  styles.tabItem,
+                  selected && styles.tabItemActive,
+                  pressed && styles.buttonPressed,
+                ]}
                 onPress={() => onChangeTab(tab.id)}
               >
                 <Ionicons
@@ -802,7 +833,8 @@ const styles = StyleSheet.create({
     marginLeft: 5,
   },
   buttonPressed: {
-    opacity: 0.75,
+    opacity: 0.82,
+    transform: [{ translateY: 2 }, { scale: 0.97 }],
   },
   buttonDisabled: {
     opacity: 0.55,

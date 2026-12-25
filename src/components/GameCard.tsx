@@ -147,8 +147,8 @@ const styles = StyleSheet.create({
     borderColor: '#252b36',
   },
   pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.985 }],
+    opacity: 0.82,
+    transform: [{ translateY: 2 }, { scale: 0.985 }],
   },
   boardWrap: {
     alignItems: 'center',

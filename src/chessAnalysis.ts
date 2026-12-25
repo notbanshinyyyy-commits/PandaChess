@@ -479,7 +479,7 @@ export const extractBestHint = (comment: string | undefined): string | undefined
   return undefined;
 };
 
-const describeIntent = (
+export const describeIntent = (
   move: GameMove,
   features: LossFeatures
 ): string => {
@@ -560,7 +560,7 @@ const describeIntent = (
 const evalText = (before: EvalScore, after: EvalScore): string =>
   `Evaluation (White's view): ${formatEval(before)} \u2192 ${formatEval(after)}.`;
 
-const describeVerdict = (
+export const describeVerdict = (
   move: GameMove,
   before: EvalScore,
   after: EvalScore,

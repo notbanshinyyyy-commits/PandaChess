@@ -32,7 +32,11 @@ const ColorSwatchItem: React.FC<ColorSwatchItemProps> = ({
 }) => (
   <Pressable
     onPress={onPress}
-    style={[styles.swatchItem, selected && styles.selectedItem]}
+    style={({ pressed }) => [
+      styles.swatchItem,
+      selected && styles.selectedItem,
+      pressed && styles.pressed,
+    ]}
   >
     <View style={styles.colorSwatch}>
       <View style={[styles.colorSwatchCell, { backgroundColor: first }]} />
@@ -97,7 +101,13 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
           <View style={styles.handle} />
           <View style={styles.headerRow}>
             <Text style={styles.title}>Board &amp; Pieces</Text>
-            <Pressable onPress={onClose} style={styles.closeButton}>
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.closeButton,
+                pressed && styles.pressed,
+              ]}
+            >
               <Text style={styles.closeText}>Done</Text>
             </Pressable>
           </View>
@@ -130,7 +140,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Pressable
                     key={theme.id}
                     onPress={() => onSelectBoardTheme(theme.id)}
-                    style={[styles.themeItem, selected && styles.selectedItem]}
+                    style={({ pressed }) => [
+                      styles.themeItem,
+                      selected && styles.selectedItem,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <View style={styles.themeSwatch}>
                       <View style={[styles.swatchSquare, { backgroundColor: theme.light }]} />
@@ -210,7 +224,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Pressable
                     key={style.id}
                     onPress={() => onSelectPieceStyle(style.id)}
-                    style={[styles.pieceItem, selected && styles.selectedItem]}
+                    style={({ pressed }) => [
+                      styles.pieceItem,
+                      selected && styles.selectedItem,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <View style={styles.piecePreview}>
                       {style.imageBase ? (
@@ -279,7 +297,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Pressable
                     key={palette.id}
                     onPress={() => onSelectPieceColor(palette.id)}
-                    style={[styles.paletteCard, selected && styles.selectedItem]}
+                    style={({ pressed }) => [
+                      styles.paletteCard,
+                      selected && styles.selectedItem,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <View style={styles.piecePalettePreview}>
                       <Text
@@ -387,6 +409,10 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 7,
+  },
+  pressed: {
+    opacity: 0.82,
+    transform: [{ translateY: 2 }, { scale: 0.97 }],
   },
   closeText: {
     color: '#cfe0ff',

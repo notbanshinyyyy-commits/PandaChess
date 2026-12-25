@@ -274,7 +274,7 @@ const BoardComponent: React.FC<BoardProps> = ({
     setTransition({ fen, pieces, progress });
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: 190,
+      duration: 140,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     });

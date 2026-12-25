@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -12,9 +12,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { Chess } from 'chess.js';
 import Board from '../components/Board';
 import {
+  PositionAnalysis,
   analyzePosition,
   annotateGame,
   classifyMove,
+  describeIntent,
+  describeVerdict,
   detectFeatures,
   evaluateChess,
   formatEval,
@@ -122,11 +125,15 @@ const GameScreen: React.FC<GameScreenProps> = ({
   onOpenSettings,
 }) => {
   const { width } = useWindowDimensions();
-  const evalBarWidth = 13;
-  const evalBarGap = 7;
+  const boardSidePadding = 8;
+  const evalBarWidth = 11;
+  const evalBarGap = 5;
   const boardRequest = Math.min(
-    Math.max(width - 32 - evalBarWidth - evalBarGap, 210),
-    420
+    Math.max(
+      width - boardSidePadding * 2 - evalBarWidth - evalBarGap,
+      220
+    ),
+    480
   );
   const boardSize = Math.floor((boardRequest - 4) / 8) * 8 + 4;
   const [analyzed, setAnalyzed] = useState<Game | null>(null);
@@ -143,15 +150,28 @@ const GameScreen: React.FC<GameScreenProps> = ({
     to: string;
   } | null>(null);
   const [variationSan, setVariationSan] = useState('');
+  const [variationLabel, setVariationLabel] = useState('');
   const [variationBadge, setVariationBadge] = useState<MoveClass | null>(null);
+  const [variationWhy, setVariationWhy] = useState('');
+  const [variationVerdict, setVariationVerdict] = useState('');
+  const [variationEval, setVariationEval] = useState<EvalScore | null>(null);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [legalTargets, setLegalTargets] = useState<string[]>([]);
+  const [positionAnalysisState, setPositionAnalysisState] = useState<{
+    fen: string;
+    analysis: PositionAnalysis;
+  } | null>(null);
+  const analysisCacheRef = useRef<Record<string, PositionAnalysis>>({});
 
   const resetVariation = () => {
     setVariationFen(null);
     setVariationLastMove(null);
     setVariationSan('');
+    setVariationLabel('');
     setVariationBadge(null);
+    setVariationWhy('');
+    setVariationVerdict('');
+    setVariationEval(null);
     setSelectedSquare(null);
     setLegalTargets([]);
   };
@@ -168,14 +188,19 @@ const GameScreen: React.FC<GameScreenProps> = ({
     setVariationFen(null);
     setVariationLastMove(null);
     setVariationSan('');
+    setVariationLabel('');
     setVariationBadge(null);
+    setVariationWhy('');
+    setVariationVerdict('');
+    setVariationEval(null);
     setSelectedSquare(null);
     setLegalTargets([]);
+    setPositionAnalysisState(null);
     const timer = setTimeout(() => {
       const result = annotateGame(game);
       setAnalyzed(result);
       setAnalyzing(false);
-    }, 450);
+    }, 50);
     return () => clearTimeout(timer);
   }, [game, initialPly, initialFlipped]);
 
@@ -205,19 +230,48 @@ const GameScreen: React.FC<GameScreenProps> = ({
       : currentMove && !variationActive
       ? { square: currentMove.to, classification: currentMove.classification }
       : null;
-  const positionAnalysis = useMemo(() => {
-    if (analyzing) return null;
-    try {
-      return analyzePosition(displayFen);
-    } catch {
-      return null;
+  useEffect(() => {
+    if (analyzing) {
+      setPositionAnalysisState(null);
+      return;
     }
+    const cached = analysisCacheRef.current[displayFen];
+    if (cached) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      let result: PositionAnalysis | null = null;
+      try {
+        result = analyzePosition(displayFen);
+      } catch {
+        result = null;
+      }
+      if (cancelled || !result) return;
+      analysisCacheRef.current[displayFen] = result;
+      setPositionAnalysisState({ fen: displayFen, analysis: result });
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [analyzing, displayFen]);
+  const cachedAnalysis = !analyzing
+    ? analysisCacheRef.current[displayFen] || null
+    : null;
+  const positionAnalysis =
+    positionAnalysisState && positionAnalysisState.fen === displayFen
+      ? positionAnalysisState.analysis
+      : cachedAnalysis;
   const bestSuggestion = positionAnalysis?.best || null;
   const secondSuggestion = positionAnalysis?.second || null;
   const evalScore = positionAnalysis?.evalScore || null;
+  const variationEvalScore = positionAnalysis?.evalScore || variationEval;
+  const displayEvalScore =
+    positionAnalysis?.evalScore ||
+    (variationActive ? variationEval : currentMove?.evalAfter) ||
+    null;
   const evalWhiteHeight = Math.round(
-    boardSize * whiteShareForEval(evalScore)
+    boardSize * whiteShareForEval(displayEvalScore)
   );
   const arrowLineWidth = Math.max(4, Math.round(boardSize * 0.014));
   const arrows =
@@ -255,8 +309,14 @@ const GameScreen: React.FC<GameScreenProps> = ({
     setPly(Math.max(0, Math.min(totalPlies, nextPly)));
   };
 
+  const stepPly = (delta: number) => {
+    resetVariation();
+    setPly((current) =>
+      Math.max(0, Math.min(totalPlies, current + delta))
+    );
+  };
+
   const handleSquarePress = (square: string) => {
-    if (analyzing) return;
     let chess: Chess;
     try {
       chess = new Chess(displayFen);
@@ -292,11 +352,13 @@ const GameScreen: React.FC<GameScreenProps> = ({
           const nextFen = next.fen();
           const beforeEval = evaluateChess(chess);
           const afterEval = evaluateChess(next);
+          const moverColor = chess.turn();
           const fullMove = parseInt(displayFen.split(' ')[5] || '1', 10) || 1;
-          const ratedMove: GameMove = {
+          const moveLabel = `${fullMove}${moverColor === 'w' ? '.' : '...'} ${playedSan}`;
+          const draftMove: GameMove = {
             ply: safePly + 1,
             moveNumber: fullMove,
-            color: chess.turn(),
+            color: moverColor,
             san: playedSan,
             from: chosen.from,
             to: chosen.to,
@@ -315,14 +377,44 @@ const GameScreen: React.FC<GameScreenProps> = ({
             verdict: '',
             coach: '',
           };
-          const features = detectFeatures(ratedMove, undefined);
-          const rated =
-            classifyMove(ratedMove, beforeEval, afterEval, null, features)
-              .classification;
+          const features = detectFeatures(draftMove, undefined);
+          const classified = classifyMove(
+            draftMove,
+            beforeEval,
+            afterEval,
+            null,
+            features
+          );
+          const priorAnalysis =
+            analysisCacheRef.current[displayFen] || positionAnalysis;
+          const priorBest = priorAnalysis?.best || null;
+          const bestHint =
+            priorBest &&
+            !(priorBest.from === chosen.from && priorBest.to === chosen.to) &&
+            (classified.classification === 'Inaccuracy' ||
+              classified.classification === 'Mistake' ||
+              classified.classification === 'Blunder' ||
+              classified.classification === 'Miss')
+              ? priorBest.san
+              : undefined;
+          const why = describeIntent(draftMove, features);
+          const verdict = describeVerdict(
+            draftMove,
+            beforeEval,
+            afterEval,
+            classified.classification,
+            classified.delta,
+            features,
+            bestHint
+          );
           setVariationFen(nextFen);
           setVariationLastMove({ from: chosen.from, to: chosen.to });
           setVariationSan(playedSan);
-          setVariationBadge(rated);
+          setVariationLabel(moveLabel);
+          setVariationBadge(classified.classification);
+          setVariationWhy(why);
+          setVariationVerdict(verdict);
+          setVariationEval(afterEval);
           setSelectedSquare(null);
           setLegalTargets([]);
         } catch {
@@ -425,25 +517,49 @@ const GameScreen: React.FC<GameScreenProps> = ({
                 : 'BEST PLAN'}
             </Text>
           </View>
-          {analyzing ? (
+          {analyzing && !variationActive ? (
             <View style={styles.topCoachLoading}>
               <ActivityIndicator color="#6ea8fe" size="small" />
               <Text style={styles.topCoachLoadingText} numberOfLines={3}>
-                Rating every move and finding the best ideas. Use next and back
-                to review with the evaluation bar.
+                Rating every move and finding the best ideas. You can already
+                tap a piece and a highlighted square to play your own move.
               </Text>
             </View>
-          ) : variationActive || !currentMove ? (
+          ) : variationActive ? (
+            <>
+              <View style={styles.coachHeader}>
+                <ClassBadge cls={variationBadge || 'Good'} compact />
+                <Text style={styles.coachMove} numberOfLines={1}>
+                  {`YOUR MOVE \u00b7 ${variationLabel || variationSan || 'Variation'}`}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {formatEval(variationEvalScore)}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.coachWhy} numberOfLines={2}>
+                {variationWhy || 'This is your move from the reviewed position.'}
+              </Text>
+              <Text style={styles.coachVerdict} numberOfLines={3}>
+                {variationVerdict}
+              </Text>
+              {bestSuggestion ? (
+                <Text style={styles.coachVerdict} numberOfLines={2}>
+                  {`Best plan from here: ${bestSuggestion.san} — ${bestSuggestion.idea}.`}
+                </Text>
+              ) : null}
+              <Text style={styles.coachVerdict} numberOfLines={1}>
+                Tap the blue pill on the board to reset and return to the game.
+              </Text>
+            </>
+          ) : !currentMove ? (
             <>
               <View style={styles.coachHeader}>
                 <ClassBadge cls="Best" compact />
                 <Text style={styles.coachMove} numberOfLines={1}>
                   {bestSuggestion
                     ? `Best: ${bestSuggestion.san}`
-                    : variationActive
-                    ? variationSan
-                      ? `Variation: ${variationSan}`
-                      : 'Your variation'
                     : 'Starting position'}
                 </Text>
                 <View style={styles.evalChip}>
@@ -455,17 +571,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
               <Text style={styles.coachWhy} numberOfLines={2}>
                 {bestSuggestion
                   ? `Best plan: ${bestSuggestion.idea}. This is the strongest continuation to improve the position.`
-                  : variationActive
-                  ? 'No legal moves are available in this position.'
                   : 'Step forward with Next or tap a move chip to see each move rating and explanation.'}
               </Text>
               {secondSuggestion ? (
                 <Text style={styles.coachVerdict} numberOfLines={2}>
                   {`Second best: ${secondSuggestion.san} — ${secondSuggestion.idea}.`}
-                </Text>
-              ) : variationActive ? (
-                <Text style={styles.coachVerdict} numberOfLines={2}>
-                  Tap the blue pill on the board to reset and return to the game.
                 </Text>
               ) : null}
             </>
@@ -478,7 +588,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
                 </Text>
                 <View style={styles.evalChip}>
                   <Text style={styles.evalChipText}>
-                    {formatEval(evalScore || currentMove.evalAfter)}
+                    {formatEval(displayEvalScore)}
                   </Text>
                 </View>
               </View>
@@ -494,9 +604,10 @@ const GameScreen: React.FC<GameScreenProps> = ({
 
         <View style={styles.reviewActions}>
           <Pressable
-            style={[
+            style={({ pressed }) => [
               styles.reviewAction,
               isFavourite && styles.reviewActionFavourite,
+              pressed && styles.pressed,
             ]}
             onPress={() => onToggleFavourite(active)}
             accessibilityLabel={
@@ -518,7 +629,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
             </Text>
           </Pressable>
           <Pressable
-            style={[styles.reviewAction, isDone && styles.reviewActionDone]}
+            style={({ pressed }) => [
+              styles.reviewAction,
+              isDone && styles.reviewActionDone,
+              pressed && styles.pressed,
+            ]}
             onPress={() => onToggleDone(active)}
             accessibilityLabel={
               isDone ? 'Mark as not reviewed' : 'Mark game as done'
@@ -540,7 +655,12 @@ const GameScreen: React.FC<GameScreenProps> = ({
           </Pressable>
         </View>
 
-        <View style={styles.boardRow}>
+        <View
+          style={[
+            styles.boardRow,
+            { marginHorizontal: -boardSidePadding },
+          ]}
+        >
           <View
             style={[
               styles.evalBar,
@@ -574,7 +694,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
               coordinates={showCoords}
             />
             {analyzing ? (
-              <View style={styles.analyzingOverlay}>
+              <View style={styles.analyzingOverlay} pointerEvents="none">
                 <ActivityIndicator color="#ffffff" size="large" />
                 <Text style={styles.analyzingText}>
                   Analyzing all {totalPlies} moves...
@@ -590,7 +710,10 @@ const GameScreen: React.FC<GameScreenProps> = ({
             ) : null}
             {variationActive ? (
               <Pressable
-                style={styles.variationPill}
+                style={({ pressed }) => [
+                  styles.variationPill,
+                  pressed && styles.pressed,
+                ]}
                 onPress={resetVariation}
                 accessibilityLabel="Reset variation"
               >
@@ -606,7 +729,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
 
         <View style={styles.controlsRow}>
           <Pressable
-            style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
+            style={({ pressed }) => [
+              styles.controlButton,
+              safePly === 0 && styles.controlDisabled,
+              pressed && safePly !== 0 && styles.pressed,
+            ]}
             onPress={() => go(0)}
             disabled={safePly === 0}
             accessibilityLabel="Start of game"
@@ -614,27 +741,36 @@ const GameScreen: React.FC<GameScreenProps> = ({
             <Ionicons name="play-skip-back" size={17} color="#dce6f5" />
           </Pressable>
           <Pressable
-            style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
-            onPress={() => go(safePly - 1)}
+            style={({ pressed }) => [
+              styles.controlButton,
+              safePly === 0 && styles.controlDisabled,
+              pressed && safePly !== 0 && styles.pressed,
+            ]}
+            onPress={() => stepPly(-1)}
             disabled={safePly === 0}
             accessibilityLabel="Previous move"
           >
             <Ionicons name="arrow-back" size={20} color="#dce6f5" />
           </Pressable>
           <Pressable
-            style={[
+            style={({ pressed }) => [
               styles.controlButton,
               styles.controlPrimary,
               safePly >= totalPlies && styles.controlDisabled,
+              pressed && safePly < totalPlies && styles.pressed,
             ]}
-            onPress={() => go(safePly + 1)}
+            onPress={() => stepPly(1)}
             disabled={safePly >= totalPlies}
             accessibilityLabel="Next move"
           >
             <Ionicons name="arrow-forward" size={20} color="#ffffff" />
           </Pressable>
           <Pressable
-            style={[styles.controlButton, safePly >= totalPlies && styles.controlDisabled]}
+            style={({ pressed }) => [
+              styles.controlButton,
+              safePly >= totalPlies && styles.controlDisabled,
+              pressed && safePly < totalPlies && styles.pressed,
+            ]}
             onPress={() => go(totalPlies)}
             disabled={safePly >= totalPlies}
             accessibilityLabel="End of game"
@@ -642,7 +778,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
             <Ionicons name="play-skip-forward" size={17} color="#dce6f5" />
           </Pressable>
           <Pressable
-            style={[styles.controlButton, flipped && styles.controlActive]}
+            style={({ pressed }) => [
+              styles.controlButton,
+              flipped && styles.controlActive,
+              pressed && styles.pressed,
+            ]}
             onPress={() => setFlipped(!flipped)}
             accessibilityLabel="Flip board"
           >
@@ -657,6 +797,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
           Ply {safePly} of {totalPlies}
           {flipped ? ' \u00b7 Black side at bottom' : ' \u00b7 White side at bottom'}
         </Text>
+        {!variationActive && !analyzing ? (
+          <Text style={styles.boardHint}>
+            Tap a piece, then a highlighted square to play and rate your move.
+          </Text>
+        ) : null}
 
         <ScrollView
           horizontal
@@ -672,10 +817,11 @@ const GameScreen: React.FC<GameScreenProps> = ({
               <Pressable
                 key={move.ply}
                 onPress={() => go(move.ply)}
-                style={[
+                style={({ pressed }) => [
                   styles.moveChip,
                   { borderBottomColor: clsColor },
                   activeMove && { backgroundColor: clsColor, borderColor: clsColor },
+                  pressed && styles.pressed,
                 ]}
               >
                 <Text
@@ -741,9 +887,10 @@ const GameScreen: React.FC<GameScreenProps> = ({
                     <Pressable
                       key={km.ply}
                       onPress={() => go(km.ply)}
-                      style={[
+                      style={({ pressed }) => [
                         styles.keyChip,
                         { borderColor: classColors[km.classification] },
+                        pressed && styles.pressed,
                       ]}
                     >
                       <View
@@ -803,7 +950,8 @@ const styles = StyleSheet.create({
     borderColor: '#283241',
   },
   pressed: {
-    opacity: 0.7,
+    opacity: 0.82,
+    transform: [{ translateY: 2 }, { scale: 0.97 }],
   },
   topButtonText: {
     color: '#d7e3f5',
@@ -825,7 +973,7 @@ const styles = StyleSheet.create({
     paddingBottom: 44,
   },
   topCoach: {
-    height: 160,
+    height: 188,
     backgroundColor: '#161c26',
     borderRadius: 14,
     paddingHorizontal: 12,
@@ -1081,6 +1229,13 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     textAlign: 'center',
     marginTop: 7,
+    marginBottom: 6,
+  },
+  boardHint: {
+    color: '#8fb4ef',
+    fontSize: 11,
+    lineHeight: 15,
+    textAlign: 'center',
     marginBottom: 10,
   },
   moveStripWrap: {
