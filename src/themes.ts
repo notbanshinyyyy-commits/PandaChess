@@ -1,4 +1,4 @@
-import { BoardTheme, PieceStyle } from './types';
+import { BoardTheme, PieceColorPalette, PieceStyle, SquareColorOption } from './types';
 
 export const boardThemes: BoardTheme[] = [
   {
@@ -139,6 +139,79 @@ export const pieceStyles: PieceStyle[] = [
     whiteShadow: 'rgba(20, 60, 110, 0.8)',
     blackShadow: 'rgba(140, 200, 255, 0.5)',
     fontScale: 1.04,
+  },
+];
+
+export const lightSquareOptions: SquareColorOption[] = [
+  { id: 'ivory', name: 'Ivory', color: '#eeeed2' },
+  { id: 'cream', name: 'Cream', color: '#f0d9b5' },
+  { id: 'paper', name: 'Paper', color: '#f7f7f2' },
+  { id: 'ice', name: 'Ice', color: '#dee3e6' },
+  { id: 'sand', name: 'Sand', color: '#fbe9d0' },
+  { id: 'mist', name: 'Mist', color: '#c9ccd4' },
+  { id: 'mint', name: 'Mint', color: '#e4efd8' },
+  { id: 'rose', name: 'Rose', color: '#f6dfe0' },
+];
+
+export const darkSquareOptions: SquareColorOption[] = [
+  { id: 'forest', name: 'Forest', color: '#769656' },
+  { id: 'walnut', name: 'Walnut', color: '#b58863' },
+  { id: 'ocean', name: 'Ocean', color: '#4b7399' },
+  { id: 'slate', name: 'Slate', color: '#5b6170' },
+  { id: 'coral', name: 'Coral', color: '#c96f5b' },
+  { id: 'plum', name: 'Plum', color: '#7b5a84' },
+  { id: 'teal', name: 'Teal', color: '#3f7c78' },
+  { id: 'charcoal', name: 'Charcoal', color: '#4a4f59' },
+];
+
+export const pieceColorPalettes: PieceColorPalette[] = [
+  {
+    id: 'classic',
+    name: 'Classic',
+    whiteColor: '#fbfaf4',
+    blackColor: '#181818',
+    whiteShadow: 'rgba(0, 0, 0, 0.55)',
+    blackShadow: 'rgba(255, 255, 255, 0.22)',
+  },
+  {
+    id: 'ocean',
+    name: 'Ocean',
+    whiteColor: '#eaf6ff',
+    blackColor: '#0f2a44',
+    whiteShadow: 'rgba(10, 40, 80, 0.65)',
+    blackShadow: 'rgba(120, 200, 255, 0.38)',
+  },
+  {
+    id: 'forest',
+    name: 'Forest',
+    whiteColor: '#f5f7e8',
+    blackColor: '#17351f',
+    whiteShadow: 'rgba(20, 50, 20, 0.6)',
+    blackShadow: 'rgba(160, 220, 150, 0.34)',
+  },
+  {
+    id: 'sunset',
+    name: 'Sunset',
+    whiteColor: '#fff4e6',
+    blackColor: '#4a1e12',
+    whiteShadow: 'rgba(80, 25, 10, 0.55)',
+    blackShadow: 'rgba(255, 180, 120, 0.42)',
+  },
+  {
+    id: 'royal',
+    name: 'Royal',
+    whiteColor: '#f4efff',
+    blackColor: '#2a174f',
+    whiteShadow: 'rgba(40, 10, 80, 0.6)',
+    blackShadow: 'rgba(200, 160, 255, 0.4)',
+  },
+  {
+    id: 'ice',
+    name: 'Ice',
+    whiteColor: '#f7fdff',
+    blackColor: '#102b33',
+    whiteShadow: 'rgba(0, 50, 65, 0.55)',
+    blackShadow: 'rgba(140, 230, 240, 0.38)',
   },
 ];
 

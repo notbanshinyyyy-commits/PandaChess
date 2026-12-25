@@ -4,6 +4,7 @@
     "slug": "bandauchess",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "https://images.weserv.nl/?url=api.iconify.design/mdi/chess-knight.svg%3Fcolor%3D%2523f4f1ea%26width%3D800%26height%3D1024&w=1024&h=1024&fit=contain&cbg=0e1116&bg=0e1116&output=png",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
@@ -16,6 +17,10 @@
     },
     "android": {
       "package": "com.bandauchess.app",
+      "adaptiveIcon": {
+        "foregroundImage": "https://images.weserv.nl/?url=api.iconify.design/mdi/chess-knight.svg%3Fcolor%3D%2523f4f1ea%26width%3D800%26height%3D1024&w=1024&h=1024&fit=contain&cbg=0e1116&bg=0e1116&output=png",
+        "backgroundColor": "#0e1116"
+      },
       "edgeToEdgeEnabled": true
     },
     "web": {

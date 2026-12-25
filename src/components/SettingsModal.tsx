@@ -8,11 +8,45 @@ import {
   Text,
   View,
 } from 'react-native';
-import { boardThemes, pieceStyles } from '../themes';
+import { boardThemes, darkSquareOptions, lightSquareOptions, pieceColorPalettes, pieceStyles } from '../themes';
 import { BoardTheme, PieceStyle } from '../types';
 import Board from './Board';
 
 const PREVIEW_FEN = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 4 6';
+
+type ColorSwatchItemProps = {
+  name: string;
+  first: string;
+  second: string;
+  selected: boolean;
+  onPress: () => void;
+};
+
+const ColorSwatchItem: React.FC<ColorSwatchItemProps> = ({
+  name,
+  first,
+  second,
+  selected,
+  onPress,
+}) => (
+  <Pressable
+    onPress={onPress}
+    style={[styles.swatchItem, selected && styles.selectedItem]}
+  >
+    <View style={styles.colorSwatch}>
+      <View style={[styles.colorSwatchCell, { backgroundColor: first }]} />
+      <View style={[styles.colorSwatchCell, { backgroundColor: second }]} />
+      <View style={[styles.colorSwatchCell, { backgroundColor: second }]} />
+      <View style={[styles.colorSwatchCell, { backgroundColor: first }]} />
+    </View>
+    <Text
+      style={[styles.itemName, selected && styles.selectedName]}
+      numberOfLines={1}
+    >
+      {name}
+    </Text>
+  </Pressable>
+);
 
 export type SettingsModalProps = {
   visible: boolean;
@@ -21,6 +55,12 @@ export type SettingsModalProps = {
   pieceStyle: PieceStyle;
   onSelectBoardTheme: (id: string) => void;
   onSelectPieceStyle: (id: string) => void;
+  pieceColorId: string;
+  onSelectPieceColor: (id: string) => void;
+  lightSquareId: string | null;
+  darkSquareId: string | null;
+  onSelectLightSquare: (id: string | null) => void;
+  onSelectDarkSquare: (id: string | null) => void;
   showCoords: boolean;
   onToggleCoords: (value: boolean) => void;
 };
@@ -32,9 +72,17 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   pieceStyle,
   onSelectBoardTheme,
   onSelectPieceStyle,
+  pieceColorId,
+  onSelectPieceColor,
+  lightSquareId,
+  darkSquareId,
+  onSelectLightSquare,
+  onSelectDarkSquare,
   showCoords,
   onToggleCoords,
 }) => {
+  const themeBase =
+    boardThemes.find((theme) => theme.id === boardTheme.id) || boardThemes[0];
   return (
     <Modal
       animationType="slide"
@@ -103,6 +151,56 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
               })}
             </ScrollView>
 
+            <Text style={styles.sectionLabel}>LIGHT SQUARES</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.paletteRow}
+            >
+              <ColorSwatchItem
+                name="Theme"
+                first={themeBase.light}
+                second={themeBase.dark}
+                selected={!lightSquareId}
+                onPress={() => onSelectLightSquare(null)}
+              />
+              {lightSquareOptions.map((option) => (
+                <ColorSwatchItem
+                  key={option.id}
+                  name={option.name}
+                  first={option.color}
+                  second={boardTheme.dark}
+                  selected={lightSquareId === option.id}
+                  onPress={() => onSelectLightSquare(option.id)}
+                />
+              ))}
+            </ScrollView>
+
+            <Text style={styles.sectionLabel}>DARK SQUARES</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.paletteRow}
+            >
+              <ColorSwatchItem
+                name="Theme"
+                first={themeBase.light}
+                second={themeBase.dark}
+                selected={!darkSquareId}
+                onPress={() => onSelectDarkSquare(null)}
+              />
+              {darkSquareOptions.map((option) => (
+                <ColorSwatchItem
+                  key={option.id}
+                  name={option.name}
+                  first={boardTheme.light}
+                  second={option.color}
+                  selected={darkSquareId === option.id}
+                  onPress={() => onSelectDarkSquare(option.id)}
+                />
+              ))}
+            </ScrollView>
+
             <Text style={styles.sectionLabel}>PIECE SET</Text>
             <View style={styles.pieceRow}>
               {pieceStyles.map((style) => {
@@ -147,6 +245,61 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </View>
+
+            <Text style={styles.sectionLabel}>PIECE COLORS (ALL PIECES)</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.paletteRow}
+            >
+              {pieceColorPalettes.map((palette) => {
+                const selected = palette.id === pieceColorId;
+                return (
+                  <Pressable
+                    key={palette.id}
+                    onPress={() => onSelectPieceColor(palette.id)}
+                    style={[styles.paletteCard, selected && styles.selectedItem]}
+                  >
+                    <View style={styles.piecePalettePreview}>
+                      <Text
+                        allowFontScaling={false}
+                        style={[
+                          styles.paletteGlyph,
+                          {
+                            color: palette.whiteColor,
+                            textShadowColor: palette.whiteShadow,
+                          },
+                        ]}
+                      >
+                        {pieceStyle.glyphs.w.n}
+                      </Text>
+                      <Text
+                        allowFontScaling={false}
+                        style={[
+                          styles.paletteGlyph,
+                          styles.paletteGlyphBlack,
+                          {
+                            color: palette.blackColor,
+                            textShadowColor: palette.blackShadow,
+                          },
+                        ]}
+                      >
+                        {pieceStyle.glyphs.b.n}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.itemName,
+                        selected && styles.selectedName,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {palette.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
             <View style={styles.toggleRow}>
               <View style={styles.toggleText}>
@@ -254,6 +407,59 @@ const styles = StyleSheet.create({
   selectedItem: {
     borderColor: '#4d8dff',
     backgroundColor: '#1c2636',
+  },
+  paletteRow: {
+    paddingBottom: 8,
+  },
+  swatchItem: {
+    width: 72,
+    marginRight: 8,
+    padding: 7,
+    borderRadius: 12,
+    backgroundColor: '#191e27',
+    borderWidth: 1,
+    borderColor: '#252c38',
+    alignItems: 'center',
+  },
+  colorSwatch: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    overflow: 'hidden',
+    marginBottom: 5,
+  },
+  colorSwatchCell: {
+    width: 24,
+    height: 24,
+  },
+  paletteCard: {
+    width: 76,
+    marginRight: 8,
+    padding: 7,
+    borderRadius: 12,
+    backgroundColor: '#191e27',
+    borderWidth: 1,
+    borderColor: '#252c38',
+    alignItems: 'center',
+  },
+  piecePalettePreview: {
+    width: 54,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  paletteGlyph: {
+    position: 'absolute',
+    fontSize: 27,
+    fontWeight: '700',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  paletteGlyphBlack: {
+    transform: [{ translateX: 9 }, { translateY: 4 }],
   },
   themeSwatch: {
     flexDirection: 'row',

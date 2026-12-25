@@ -1,11 +1,16 @@
 import { parsePgnGames } from './pgn';
 import { SAMPLE_GAMES } from './samples';
-import { BroadcastEntry, BroadcastRound, BroadcastTour, Game } from './types';
+import {
+  BroadcastEntry,
+  BroadcastRound,
+  BroadcastTour,
+  Game,
+  TournamentOption,
+} from './types';
 
 const BROADCAST_LIST_URL = 'https://lichess.org/api/broadcast?nb=12';
 const ROUND_PGN_URL = 'https://lichess.org/api/broadcast/round/';
-const MAX_TOURNAMENTS = 6;
-const GAMES_PER_ROUND = 6;
+const SAMPLE_TOURNAMENT_ID = 'sample-classics';
 
 export type LoadUpdate = {
   games: Game[];
@@ -15,6 +20,12 @@ export type LoadUpdate = {
 
 export type LoadResult = {
   games: Game[];
+  offline: boolean;
+};
+
+export type CatalogResult = {
+  tournaments: TournamentOption[];
+  defaultTournamentId: string;
   offline: boolean;
 };
 
@@ -39,7 +50,10 @@ const parseTourList = (text: string): BroadcastTour[] => {
     if (!trimmed.startsWith('{')) continue;
     try {
       const entry = JSON.parse(trimmed) as BroadcastEntry;
-      const rounds = entry.rounds && entry.rounds.length > 0 ? entry.rounds : entry.tour?.rounds || [];
+      const rounds =
+        entry.rounds && entry.rounds.length > 0
+          ? entry.rounds
+          : entry.tour?.rounds || [];
       if (entry && entry.tour && rounds.length > 0) {
         tours.push({
           ...entry.tour,
@@ -55,22 +69,11 @@ const parseTourList = (text: string): BroadcastTour[] => {
   return tours;
 };
 
-const pickRound = (tour: BroadcastTour): BroadcastRound | null => {
-  if (!tour.rounds || tour.rounds.length === 0) return null;
-  const now = Date.now();
-  const started = tour.rounds.filter(
-    (r) =>
-      r.finished === true ||
-      (typeof r.startsAt === 'number' && r.startsAt <= now)
-  );
-  if (started.length > 0) return started[started.length - 1];
-  const fallback = tour.rounds.find((r) => r.id === tour.defaultRoundId);
-  return fallback || tour.rounds[0];
-};
-
 const roundHasStarted = (round: BroadcastRound): boolean => {
   if (round.finished) return true;
-  if (typeof round.startsAt === 'number' && round.startsAt <= Date.now()) return true;
+  if (typeof round.startsAt === 'number' && round.startsAt <= Date.now()) {
+    return true;
+  }
   return false;
 };
 
@@ -86,55 +89,99 @@ export const loadSampleGames = (): Game[] => {
   return games;
 };
 
-export const fetchTournamentGames = async (
-  onUpdate?: (update: LoadUpdate) => void
-): Promise<LoadResult> => {
-  let tours: BroadcastTour[] = [];
+const sampleTournament = (): TournamentOption => {
+  const tour: BroadcastTour = {
+    id: SAMPLE_TOURNAMENT_ID,
+    name: 'Classic Masterpieces',
+    info: { location: 'Offline sample collection' },
+    rounds: [],
+  };
+  return {
+    id: tour.id,
+    name: tour.name,
+    location: tour.info?.location || 'Offline',
+    roundCount: 0,
+    live: false,
+    tour,
+  };
+};
+
+const fallbackCatalog = (): CatalogResult => {
+  const option = sampleTournament();
+  return {
+    tournaments: [option],
+    defaultTournamentId: option.id,
+    offline: true,
+  };
+};
+
+export const fetchTournamentCatalog = async (): Promise<CatalogResult> => {
   try {
     const response = await fetchWithTimeout(BROADCAST_LIST_URL, 15000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = await response.text();
-    tours = parseTourList(text);
+    const tours = parseTourList(text);
+    const seen = new Set<string>();
+    const options: TournamentOption[] = [];
+    for (const tour of tours) {
+      if (seen.has(tour.id)) continue;
+      seen.add(tour.id);
+      const rounds = tour.rounds || [];
+      if (rounds.length === 0) continue;
+      const live = rounds.some(
+        (round) => !round.finished && roundHasStarted(round)
+      );
+      options.push({
+        id: tour.id,
+        name: tour.name,
+        location: tour.info?.location || '',
+        group: tour.group,
+        roundCount: rounds.length,
+        live,
+        tour: { ...tour, rounds },
+      });
+    }
+    if (options.length === 0) return fallbackCatalog();
+    const started = options.filter((option) =>
+      (option.tour.rounds || []).some(roundHasStarted)
+    );
+    const available = started.length > 0 ? started : options;
+    const preferred: TournamentOption =
+      available.find((option) => option.live) || available[0];
+    return {
+      tournaments: available,
+      defaultTournamentId: preferred.id,
+      offline: false,
+    };
   } catch {
+    return fallbackCatalog();
+  }
+};
+
+export const fetchTournamentGames = async (
+  tournament: TournamentOption,
+  onUpdate?: (update: LoadUpdate) => void
+): Promise<LoadResult> => {
+  if (tournament.id === SAMPLE_TOURNAMENT_ID) {
     const samples = loadSampleGames();
     onUpdate?.({ games: samples, done: 1, total: 1 });
     return { games: samples, offline: true };
   }
 
-  const seen = new Set<string>();
-  const startedTours: { tour: BroadcastTour; round: BroadcastRound }[] = [];
-  for (const tour of tours) {
-    if (seen.has(tour.id)) continue;
-    seen.add(tour.id);
-    const round = pickRound(tour);
-    if (!round) continue;
-    if (!roundHasStarted(round)) continue;
-    startedTours.push({ tour, round });
-  }
-
-  const plan: { tour: BroadcastTour; round: BroadcastRound }[] = [];
-  const usedGroups = new Set<string>();
-  for (const item of startedTours) {
-    if (plan.length >= MAX_TOURNAMENTS) break;
-    const groupKey = item.tour.group || item.tour.info?.location || item.tour.name;
-    if (usedGroups.has(groupKey)) continue;
-    usedGroups.add(groupKey);
-    plan.push(item);
-  }
-  for (const item of startedTours) {
-    if (plan.length >= MAX_TOURNAMENTS) break;
-    if (!plan.includes(item)) plan.push(item);
-  }
-
-  if (plan.length === 0) {
+  const rounds = (tournament.tour.rounds || []).filter(
+    (round) => !!round.id
+  );
+  if (rounds.length === 0) {
     const samples = loadSampleGames();
     onUpdate?.({ games: samples, done: 1, total: 1 });
     return { games: samples, offline: true };
   }
 
-  const buckets: Game[][] = plan.map(() => []);
-  const total = plan.length;
+  const buckets: Game[][] = rounds.map(() => []);
+  const total = rounds.length;
   let done = 0;
+  let succeeded = 0;
+  let failed = 0;
 
   const emit = () => {
     onUpdate?.({
@@ -146,38 +193,42 @@ export const fetchTournamentGames = async (
   emit();
 
   await Promise.all(
-    plan.map(async ({ tour, round }, index) => {
+    rounds.map(async (round, index) => {
       try {
         const response = await fetchWithTimeout(
           `${ROUND_PGN_URL}${round.id}.pgn`,
           20000
         );
-        if (response.ok) {
-          const pgn = await response.text();
-          const games = parsePgnGames(pgn, {
-            idPrefix: `${tour.id}-${round.id}`,
-            broadcastName: tour.name,
-            broadcastUrl: tour.url,
-            location: tour.info?.location || '',
-            event: tour.name,
-            roundName: round.name,
-            limit: GAMES_PER_ROUND,
-          });
-          buckets[index] = games;
-        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const pgn = await response.text();
+        const games = parsePgnGames(pgn, {
+          idPrefix: `${tournament.id}-${round.id}`,
+          broadcastName: tournament.tour.name,
+          broadcastUrl: tournament.tour.url,
+          location:
+            tournament.tour.info?.location || tournament.location || '',
+          event: tournament.tour.name,
+          roundName: round.name || `Round ${index + 1}`,
+        });
+        buckets[index] = games;
+        succeeded += 1;
       } catch {
         buckets[index] = [];
+        failed += 1;
       }
       done += 1;
       emit();
     })
   );
 
-  const collected = buckets.flat();
-  if (collected.length === 0) {
-    const samples = loadSampleGames();
-    onUpdate?.({ games: samples, done: total, total });
-    return { games: samples, offline: true };
-  }
-  return { games: collected, offline: false };
+  const seen = new Set<string>();
+  const games = buckets.flat().filter((game) => {
+    if (seen.has(game.id)) return false;
+    seen.add(game.id);
+    return true;
+  });
+  return {
+    games,
+    offline: succeeded === 0 && failed > 0,
+  };
 };

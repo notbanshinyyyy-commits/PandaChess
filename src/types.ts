@@ -1,5 +1,22 @@
 export type PieceColor = 'w' | 'b';
 
+export type TabId = 'games' | 'done' | 'favourites';
+
+export type SquareColorOption = {
+  id: string;
+  name: string;
+  color: string;
+};
+
+export type PieceColorPalette = {
+  id: string;
+  name: string;
+  whiteColor: string;
+  blackColor: string;
+  whiteShadow: string;
+  blackShadow: string;
+};
+
 export type MoveClass =
   | 'Brilliant'
   | 'Great'
@@ -142,4 +159,14 @@ export type BroadcastEntry = {
   rounds?: BroadcastRound[];
   defaultRoundId?: string;
   group?: string;
+};
+
+export type TournamentOption = {
+  id: string;
+  name: string;
+  location: string;
+  group?: string;
+  roundCount: number;
+  live: boolean;
+  tour: BroadcastTour;
 };

@@ -217,7 +217,7 @@ const buildGame = (
 export const parsePgnGames = (pgnText: string, context: PgnContext = {}): Game[] => {
   const games: Game[] = [];
   if (!pgnText || !pgnText.trim()) return games;
-  const limit = context.limit ?? 12;
+  const limit = context.limit ?? Number.POSITIVE_INFINITY;
   let chunks = pgnText
     .split(/(?=\[Event\s)/g)
     .map((c) => c.trim())

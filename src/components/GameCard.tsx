@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { formatTournamentLocation } from '../pgn';
 import { classColors, classGlyphs } from '../themes';
 import { BoardTheme, Game, MoveClass, PieceStyle } from '../types';
@@ -10,6 +11,8 @@ export type GameCardProps = {
   theme: BoardTheme;
   pieceStyle: PieceStyle;
   miniSize: number;
+  isFavourite?: boolean;
+  isDone?: boolean;
   onPress: () => void;
 };
 
@@ -27,6 +30,8 @@ const GameCard: React.FC<GameCardProps> = ({
   theme,
   pieceStyle,
   miniSize,
+  isFavourite = false,
+  isDone = false,
   onPress,
 }) => {
   const summary = game.summary;
@@ -59,6 +64,20 @@ const GameCard: React.FC<GameCardProps> = ({
         <View style={styles.resultPill}>
           <Text style={styles.resultText}>{resultLabel || '*'}</Text>
         </View>
+        {isDone || isFavourite ? (
+          <View style={styles.statusStack}>
+            {isDone ? (
+              <View style={[styles.statusBadge, styles.doneBadge]}>
+                <Ionicons name="checkmark" size={12} color="#0e1116" />
+              </View>
+            ) : null}
+            {isFavourite ? (
+              <View style={[styles.statusBadge, styles.favouriteBadge]}>
+                <Ionicons name="bookmark" size={10} color="#1a1305" />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       <Text style={styles.event} numberOfLines={1}>
@@ -151,6 +170,27 @@ const styles = StyleSheet.create({
     color: '#f2f5f8',
     fontSize: 11,
     fontWeight: '800',
+  },
+  statusStack: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  statusBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 3,
+  },
+  doneBadge: {
+    backgroundColor: '#69d89a',
+  },
+  favouriteBadge: {
+    backgroundColor: '#ffd166',
   },
   event: {
     color: '#eef1f4',

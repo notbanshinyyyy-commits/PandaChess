@@ -1,22 +1,76 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import GameCard from '../components/GameCard';
-import { BoardTheme, Game, PieceStyle } from '../types';
+import { formatTournamentLocation } from '../pgn';
+import {
+  BoardTheme,
+  Game,
+  PieceStyle,
+  TabId,
+  TournamentOption,
+} from '../types';
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const TABS: {
+  id: TabId;
+  label: string;
+  icon: IconName;
+  activeIcon: IconName;
+}[] = [
+  {
+    id: 'games',
+    label: 'Games',
+    icon: 'game-controller-outline',
+    activeIcon: 'game-controller',
+  },
+  {
+    id: 'done',
+    label: 'Done',
+    icon: 'checkmark-done-outline',
+    activeIcon: 'checkmark-done',
+  },
+  {
+    id: 'favourites',
+    label: 'Favourites',
+    icon: 'bookmark-outline',
+    activeIcon: 'bookmark',
+  },
+];
+
+const pluralGames = (count: number): string =>
+  `${count} game${count === 1 ? '' : 's'}`;
+
+const pluralRounds = (count: number): string =>
+  `${count} round${count === 1 ? '' : 's'}`;
 
 export type HomeScreenProps = {
   games: Game[];
   loading: boolean;
+  catalogLoading: boolean;
   offline: boolean;
-  done: number;
-  total: number;
+  progressDone: number;
+  progressTotal: number;
+  tournaments: TournamentOption[];
+  selectedTournamentId: string | null;
+  onSelectTournament: (tournament: TournamentOption) => void;
+  activeTab: TabId;
+  onChangeTab: (tab: TabId) => void;
+  search: string;
+  onChangeSearch: (value: string) => void;
+  favouriteGames: Record<string, Game>;
+  doneGames: Record<string, Game>;
   boardTheme: BoardTheme;
   pieceStyle: PieceStyle;
   onRefresh: () => void;
@@ -27,9 +81,19 @@ export type HomeScreenProps = {
 const HomeScreen: React.FC<HomeScreenProps> = ({
   games,
   loading,
+  catalogLoading,
   offline,
-  done,
-  total,
+  progressDone,
+  progressTotal,
+  tournaments,
+  selectedTournamentId,
+  onSelectTournament,
+  activeTab,
+  onChangeTab,
+  search,
+  onChangeSearch,
+  favouriteGames,
+  doneGames,
   boardTheme,
   pieceStyle,
   onRefresh,
@@ -37,52 +101,83 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenSettings,
 }) => {
   const { width } = useWindowDimensions();
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const gap = 12;
   const horizontalPad = 16;
-  const cardWidth = Math.max(140, Math.floor((width - horizontalPad * 2 - gap) / 2));
+  const cardWidth = Math.max(
+    140,
+    Math.floor((width - horizontalPad * 2 - gap) / 2)
+  );
   const miniSize = Math.min(cardWidth - 16, 150);
 
-  const renderHeader = () => (
-    <View style={styles.header}>
-      <View style={styles.topRow}>
-        <View style={styles.brandBlock}>
-          <Text style={styles.brand}>BandauChess</Text>
-          <Text style={styles.tagline}>World tournaments, move by move</Text>
-        </View>
-        <Pressable
-          style={({ pressed }) => [styles.headerButton, pressed && styles.buttonPressed]}
-          onPress={onOpenSettings}
-        >
-          <Text style={styles.headerButtonText}>Board</Text>
-        </Pressable>
-        <Pressable
-          style={({ pressed }) => [
-            styles.refreshButton,
-            pressed && styles.buttonPressed,
-            loading && styles.buttonDisabled,
-          ]}
-          onPress={onRefresh}
-          disabled={loading}
-        >
-          <Text style={styles.refreshButtonText}>{loading ? '...' : 'Refresh'}</Text>
-        </Pressable>
-      </View>
+  const selectedTournament =
+    tournaments.find((item) => item.id === selectedTournamentId) ||
+    tournaments[0] ||
+    null;
 
+  const tabGames = useMemo(() => {
+    if (activeTab === 'done') return Object.values(doneGames);
+    if (activeTab === 'favourites') return Object.values(favouriteGames);
+    return games;
+  }, [activeTab, doneGames, favouriteGames, games]);
+
+  const filteredGames = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return tabGames;
+    return tabGames.filter((game) => {
+      const haystack = [
+        game.white,
+        game.black,
+        game.event,
+        game.broadcastName,
+        game.location,
+        game.round,
+        game.opening,
+        game.eco,
+        game.result,
+        game.date,
+        game.site,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [tabGames, search]);
+
+  const hasQuery = search.trim().length > 0;
+
+  const countForTab = (tab: TabId): number => {
+    if (tab === 'done') return Object.keys(doneGames).length;
+    if (tab === 'favourites') return Object.keys(favouriteGames).length;
+    return games.length;
+  };
+
+  const tournamentMeta = (tournament: TournamentOption): string =>
+    [
+      formatTournamentLocation(tournament.location),
+      tournament.roundCount > 0 ? pluralRounds(tournament.roundCount) : '',
+    ]
+      .filter(Boolean)
+      .join(' \u00b7 ');
+
+  const renderHeader = () => (
+    <View style={styles.listHeader}>
       <Text style={styles.intro}>
-        Tap a game icon to open the board, step through every move and see why
-        each move was played.
+        Every game from each tournament round, with save, done, and player
+        search controls.
       </Text>
 
-      {loading ? (
+      {loading && activeTab === 'games' ? (
         <View style={styles.statusCard}>
           <ActivityIndicator color="#6ea8fe" size="small" />
           <View style={styles.statusTextWrap}>
             <Text style={styles.statusTitle}>
-              Fetching live tournament PGNs
+              Fetching tournament games
             </Text>
             <Text style={styles.statusSub}>
-              {total > 0
-                ? `Loaded ${done} of ${total} tournaments`
+              {progressTotal > 0
+                ? `Loaded ${progressDone} of ${progressTotal} rounds`
                 : 'Connecting to the worldwide broadcast feed...'}
             </Text>
           </View>
@@ -93,89 +188,379 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.offlineCard}>
           <Text style={styles.offlineTitle}>Offline sample mode</Text>
           <Text style={styles.offlineSub}>
-            The live tournament feed could not be reached. Classic games are
-            shown so every screen still works.
+            The live tournament feed could not be reached. Offline sample games
+            are used when available; tap Refresh to try again.
           </Text>
         </View>
       ) : null}
 
-      {!loading && games.length > 0 ? (
+      {activeTab === 'games' ? (
+        <View style={styles.tournamentBlock}>
+          <Text style={styles.fieldLabel}>TOURNAMENT</Text>
+          <Pressable
+            style={[
+              styles.dropdownButton,
+              dropdownOpen && styles.dropdownButtonOpen,
+            ]}
+            onPress={() => setDropdownOpen((open) => !open)}
+            disabled={tournaments.length === 0}
+          >
+            <View style={styles.dropdownIconWrap}>
+              <Ionicons name="trophy-outline" size={18} color="#ffd166" />
+            </View>
+            <View style={styles.dropdownTextWrap}>
+              <Text style={styles.dropdownName} numberOfLines={1}>
+                {selectedTournament
+                  ? selectedTournament.name
+                  : catalogLoading
+                    ? 'Loading tournaments...'
+                    : 'No tournaments available'}
+              </Text>
+              <Text style={styles.dropdownMeta} numberOfLines={1}>
+                {selectedTournament
+                  ? tournamentMeta(selectedTournament)
+                  : 'Choose a broadcast to load its games'}
+              </Text>
+            </View>
+            <Ionicons
+              name={dropdownOpen ? 'chevron-up' : 'chevron-down'}
+              size={20}
+              color="#9fb0c8"
+            />
+          </Pressable>
+
+          {dropdownOpen ? (
+            <View style={styles.dropdownPanel}>
+              <ScrollView
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+                style={styles.dropdownScroll}
+              >
+                {tournaments.map((tournament) => {
+                  const selected = selectedTournament?.id === tournament.id;
+                  return (
+                    <Pressable
+                      key={tournament.id}
+                      style={[
+                        styles.dropdownItem,
+                        selected && styles.dropdownItemSelected,
+                      ]}
+                      onPress={() => {
+                        setDropdownOpen(false);
+                        onSelectTournament(tournament);
+                      }}
+                    >
+                      <View style={styles.dropdownItemText}>
+                        <Text
+                          style={[
+                            styles.dropdownItemName,
+                            selected && styles.dropdownItemNameSelected,
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {tournament.name}
+                        </Text>
+                        <Text
+                          style={styles.dropdownItemMeta}
+                          numberOfLines={1}
+                        >
+                          {tournamentMeta(tournament)}
+                        </Text>
+                      </View>
+                      {tournament.live ? (
+                        <View style={styles.livePill}>
+                          <View style={styles.liveDot} />
+                          <Text style={styles.liveText}>LIVE</Text>
+                        </View>
+                      ) : null}
+                      {selected ? (
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={18}
+                          color="#6ea8fe"
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.searchWrap}>
+        <Ionicons name="search-outline" size={18} color="#7f8da1" />
+        <TextInput
+          value={search}
+          onChangeText={onChangeSearch}
+          placeholder={
+            activeTab === 'games'
+              ? 'Search player, tournament, opening...'
+              : activeTab === 'done'
+                ? 'Search reviewed games...'
+                : 'Search favourite games...'
+          }
+          placeholderTextColor="#667383"
+          style={styles.searchInput}
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          selectionColor="#6ea8fe"
+        />
+        {search.length > 0 ? (
+          <Pressable
+            onPress={() => onChangeSearch('')}
+            style={styles.searchClear}
+            accessibilityLabel="Clear search"
+          >
+            <Ionicons name="close-circle" size={18} color="#8b99ac" />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {!loading && filteredGames.length > 0 ? (
         <View style={styles.sectionRow}>
-          <Text style={styles.sectionTitle}>Tournament games</Text>
-          <Text style={styles.sectionCount}>{games.length} PGNs</Text>
+          <Text style={styles.sectionTitle}>
+            {activeTab === 'games'
+              ? 'Tournament games'
+              : activeTab === 'done'
+                ? 'Reviewed games'
+                : 'Favourite games'}
+          </Text>
+          <Text style={styles.sectionCount}>
+            {hasQuery
+              ? `${filteredGames.length} of ${pluralGames(tabGames.length)}`
+              : pluralGames(tabGames.length)}
+          </Text>
         </View>
       ) : null}
     </View>
   );
 
-  return (
-    <FlatList
-      data={games}
-      keyExtractor={(item, index) => `${item.id}-${index}`}
-      numColumns={2}
-      columnWrapperStyle={styles.columnWrapper}
-      contentContainerStyle={styles.listContent}
-      ListHeaderComponent={renderHeader}
-      ListEmptyComponent={
-        loading ? (
-          <View style={styles.emptyWrap}>
-            <ActivityIndicator color="#6ea8fe" size="large" />
-            <Text style={styles.emptyText}>Loading tournament games...</Text>
-          </View>
-        ) : (
-          <View style={styles.emptyWrap}>
-            <Text style={styles.emptyTitle}>No games loaded</Text>
-            <Text style={styles.emptyText}>
-              Pull refresh to fetch live tournament broadcasts again.
-            </Text>
-            <Pressable style={styles.emptyButton} onPress={onRefresh}>
-              <Text style={styles.emptyButtonText}>Try again</Text>
-            </Pressable>
-          </View>
-        )
-      }
-      renderItem={({ item }) => (
-        <View style={[styles.cardHolder, { width: cardWidth, marginBottom: gap }]}>
-          <GameCard
-            game={item}
-            theme={boardTheme}
-            pieceStyle={pieceStyle}
-            miniSize={Math.min(miniSize, cardWidth - 16)}
-            onPress={() => onOpenGame(item)}
-          />
+  const renderEmpty = () => {
+    if (loading && activeTab === 'games') {
+      return (
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator color="#6ea8fe" size="large" />
+          <Text style={styles.emptyText}>Loading every tournament game...</Text>
         </View>
-      )}
-      ListFooterComponent={
-        games.length > 0 ? (
-          <Text style={styles.footerNote}>
-            PGNs come from Lichess tournament broadcasts around the world.
-            Evaluations use the broadcast PGN annotations, with a local
-            heuristic when an evaluation is missing.
+      );
+    }
+    if (hasQuery) {
+      return (
+        <View style={styles.emptyWrap}>
+          <Ionicons name="search-outline" size={30} color="#4f5d70" />
+          <Text style={styles.emptyTitle}>No games match your search</Text>
+          <Text style={styles.emptyText}>
+            Try another player, tournament, opening, or result.
           </Text>
-        ) : null
-      }
-      showsVerticalScrollIndicator={false}
-    />
+          <Pressable
+            style={styles.emptyButton}
+            onPress={() => onChangeSearch('')}
+          >
+            <Text style={styles.emptyButtonText}>Clear search</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (activeTab === 'done') {
+      return (
+        <View style={styles.emptyWrap}>
+          <Ionicons
+            name="checkmark-done-outline"
+            size={32}
+            color="#4f5d70"
+          />
+          <Text style={styles.emptyTitle}>No reviewed games yet</Text>
+          <Text style={styles.emptyText}>
+            Open any game, review the moves, and tap Done to keep it here.
+          </Text>
+          <Pressable
+            style={styles.emptyButton}
+            onPress={() => onChangeTab('games')}
+          >
+            <Text style={styles.emptyButtonText}>Browse games</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (activeTab === 'favourites') {
+      return (
+        <View style={styles.emptyWrap}>
+          <Ionicons name="bookmark-outline" size={32} color="#4f5d70" />
+          <Text style={styles.emptyTitle}>No favourite games yet</Text>
+          <Text style={styles.emptyText}>
+            Open a tournament game, tap Save, and it will appear in
+            Favourites.
+          </Text>
+          <Pressable
+            style={styles.emptyButton}
+            onPress={() => onChangeTab('games')}
+          >
+            <Text style={styles.emptyButtonText}>Browse games</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.emptyWrap}>
+        <Ionicons name="albums-outline" size={32} color="#4f5d70" />
+        <Text style={styles.emptyTitle}>No games loaded</Text>
+        <Text style={styles.emptyText}>
+          Refresh to fetch this tournament's games again.
+        </Text>
+        <Pressable style={styles.emptyButton} onPress={onRefresh}>
+          <Text style={styles.emptyButtonText}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.topHeader}>
+        <View style={styles.topRow}>
+          <View style={styles.brandBlock}>
+            <Text style={styles.brand}>BandauChess</Text>
+            <Text style={styles.tagline}>
+              World tournaments, move by move
+            </Text>
+          </View>
+          <Pressable
+            style={({ pressed }) => [
+              styles.headerButton,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={onOpenSettings}
+            accessibilityLabel="Board settings"
+          >
+            <Ionicons name="settings-outline" size={16} color="#d6e2f4" />
+            <Text style={styles.headerButtonText}>Board</Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [
+              styles.refreshButton,
+              pressed && styles.buttonPressed,
+              loading && styles.buttonDisabled,
+            ]}
+            onPress={onRefresh}
+            disabled={loading}
+            accessibilityLabel="Refresh tournament games"
+          >
+            {loading ? (
+              <ActivityIndicator color="#ffffff" size="small" />
+            ) : (
+              <Ionicons name="refresh" size={15} color="#ffffff" />
+            )}
+            <Text style={styles.refreshButtonText}>
+              {loading ? '...' : 'Refresh'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.tabBar}>
+          {TABS.map((tab) => {
+            const selected = tab.id === activeTab;
+            return (
+              <Pressable
+                key={tab.id}
+                style={[styles.tabItem, selected && styles.tabItemActive]}
+                onPress={() => onChangeTab(tab.id)}
+              >
+                <Ionicons
+                  name={selected ? tab.activeIcon : tab.icon}
+                  size={18}
+                  color={selected ? '#eaf1ff' : '#778497'}
+                />
+                <Text
+                  style={[styles.tabLabel, selected && styles.tabLabelActive]}
+                  numberOfLines={1}
+                >
+                  {tab.label}
+                </Text>
+                <View
+                  style={[
+                    styles.tabCount,
+                    selected && styles.tabCountActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabCountText,
+                      selected && styles.tabCountTextActive,
+                    ]}
+                  >
+                    {countForTab(tab.id)}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <FlatList
+        style={styles.list}
+        data={filteredGames}
+        keyExtractor={(item, index) => `${item.id}-${index}`}
+        numColumns={2}
+        columnWrapperStyle={styles.columnWrapper}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={renderHeader()}
+        ListEmptyComponent={renderEmpty()}
+        extraData={[activeTab, favouriteGames, doneGames]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        renderItem={({ item }) => (
+          <View
+            style={[
+              styles.cardHolder,
+              { width: cardWidth, marginBottom: gap },
+            ]}
+          >
+            <GameCard
+              game={item}
+              theme={boardTheme}
+              pieceStyle={pieceStyle}
+              miniSize={Math.min(miniSize, cardWidth - 16)}
+              isFavourite={!!favouriteGames[item.id]}
+              isDone={!!doneGames[item.id]}
+              onPress={() => onOpenGame(item)}
+            />
+          </View>
+        )}
+        ListFooterComponent={
+          filteredGames.length > 0 ? (
+            <Text style={styles.footerNote}>
+              All rounds from the selected tournament are loaded from Lichess
+              broadcasts. Saved and reviewed games stay on this device, and
+              every move gets a chess.com-style rating and explanation.
+            </Text>
+          ) : null
+        }
+        showsVerticalScrollIndicator={false}
+      />
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  listContent: {
-    paddingBottom: 34,
+  screen: {
+    flex: 1,
+    backgroundColor: '#0e1116',
   },
-  columnWrapper: {
+  topHeader: {
     paddingHorizontal: 16,
-    justifyContent: 'space-between',
-  },
-  header: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#19212b',
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   brandBlock: {
     flex: 1,
@@ -183,19 +568,21 @@ const styles = StyleSheet.create({
   },
   brand: {
     color: '#f4f7fb',
-    fontSize: 24,
+    fontSize: 23,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   tagline: {
     color: '#8b97a8',
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 1,
   },
   headerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#1c2430',
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 9,
     borderWidth: 1,
     borderColor: '#2c3646',
@@ -203,26 +590,97 @@ const styles = StyleSheet.create({
   },
   headerButtonText: {
     color: '#d6e2f4',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
+    marginLeft: 5,
   },
   refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#2d5fd8',
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 9,
     marginLeft: 6,
   },
   refreshButtonText: {
     color: '#ffffff',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
+    marginLeft: 5,
   },
   buttonPressed: {
     opacity: 0.75,
   },
   buttonDisabled: {
     opacity: 0.55,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#141a23',
+    borderRadius: 14,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: '#222c39',
+  },
+  tabItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 2,
+    borderRadius: 10,
+    marginHorizontal: 2,
+  },
+  tabItemActive: {
+    backgroundColor: '#243247',
+  },
+  tabLabel: {
+    color: '#7d899b',
+    fontSize: 10,
+    fontWeight: '800',
+    marginLeft: 2,
+    flexShrink: 1,
+  },
+  tabLabelActive: {
+    color: '#eaf1ff',
+  },
+  tabCount: {
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    backgroundColor: '#202a37',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
+  },
+  tabCountActive: {
+    backgroundColor: '#36537d',
+  },
+  tabCountText: {
+    color: '#8592a4',
+    fontSize: 8,
+    fontWeight: '900',
+  },
+  tabCountTextActive: {
+    color: '#ffffff',
+  },
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    paddingBottom: 34,
+  },
+  columnWrapper: {
+    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+  },
+  listHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
   },
   intro: {
     color: '#a6b2c2',
@@ -275,12 +733,136 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginTop: 3,
   },
+  tournamentBlock: {
+    marginBottom: 10,
+  },
+  fieldLabel: {
+    color: '#7f8b9c',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginBottom: 6,
+  },
+  dropdownButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#171e28',
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#283343',
+  },
+  dropdownButtonOpen: {
+    borderColor: '#4d7fd8',
+  },
+  dropdownIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#212b39',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  dropdownTextWrap: {
+    flex: 1,
+    marginRight: 8,
+  },
+  dropdownName: {
+    color: '#edf2f9',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  dropdownMeta: {
+    color: '#8997aa',
+    fontSize: 10.5,
+    marginTop: 2,
+  },
+  dropdownPanel: {
+    marginTop: 6,
+    backgroundColor: '#141b24',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2a3545',
+    overflow: 'hidden',
+  },
+  dropdownScroll: {
+    maxHeight: 252,
+  },
+  dropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#202a37',
+  },
+  dropdownItemSelected: {
+    backgroundColor: '#1b2a40',
+  },
+  dropdownItemText: {
+    flex: 1,
+    marginRight: 8,
+  },
+  dropdownItemName: {
+    color: '#dce5f1',
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 17,
+  },
+  dropdownItemNameSelected: {
+    color: '#ffffff',
+  },
+  dropdownItemMeta: {
+    color: '#7f8da1',
+    fontSize: 10.5,
+    marginTop: 2,
+  },
+  livePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 7,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#58d68d',
+    marginRight: 4,
+  },
+  liveText: {
+    color: '#58d68d',
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#171d26',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27303d',
+    paddingHorizontal: 11,
+    marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    color: '#eef3fa',
+    fontSize: 12.5,
+    paddingVertical: 10,
+    marginLeft: 8,
+  },
+  searchClear: {
+    paddingLeft: 7,
+    paddingVertical: 5,
+  },
   sectionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
-    marginBottom: 8,
+    marginTop: 2,
   },
   sectionTitle: {
     color: '#eef2f7',
@@ -305,6 +887,8 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     marginBottom: 6,
+    marginTop: 12,
+    textAlign: 'center',
   },
   emptyText: {
     color: '#8b97a8',

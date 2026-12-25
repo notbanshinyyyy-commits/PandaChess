@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Board from '../components/Board';
 import { annotateGame, formatEval } from '../chessAnalysis';
 import { classColors, classGlyphs } from '../themes';
@@ -24,6 +25,13 @@ export type GameScreenProps = {
   boardTheme: BoardTheme;
   pieceStyle: PieceStyle;
   showCoords: boolean;
+  isFavourite: boolean;
+  isDone: boolean;
+  initialPly?: number | null;
+  initialFlipped?: boolean;
+  onProgress?: (ply: number, flipped: boolean) => void;
+  onToggleFavourite: (game: Game) => void;
+  onToggleDone: (game: Game) => void;
   onBack: () => void;
   onOpenSettings: () => void;
 };
@@ -77,6 +85,13 @@ const GameScreen: React.FC<GameScreenProps> = ({
   boardTheme,
   pieceStyle,
   showCoords,
+  isFavourite,
+  isDone,
+  initialPly = null,
+  initialFlipped = false,
+  onProgress,
+  onToggleFavourite,
+  onToggleDone,
   onBack,
   onOpenSettings,
 }) => {
@@ -85,27 +100,39 @@ const GameScreen: React.FC<GameScreenProps> = ({
   const boardSize = Math.floor((boardRequest - 4) / 8) * 8 + 4;
   const [analyzed, setAnalyzed] = useState<Game | null>(null);
   const [analyzing, setAnalyzing] = useState(true);
-  const [ply, setPly] = useState(game.moves.length);
-  const [flipped, setFlipped] = useState(false);
+  const [ply, setPly] = useState(() =>
+    typeof initialPly === 'number'
+      ? Math.max(0, Math.min(game.moves.length, initialPly))
+      : game.moves.length
+  );
+  const [flipped, setFlipped] = useState(initialFlipped);
 
   useEffect(() => {
     setAnalyzed(null);
     setAnalyzing(true);
-    setPly(game.moves.length);
-    setFlipped(false);
+    setPly(
+      typeof initialPly === 'number'
+        ? Math.max(0, Math.min(game.moves.length, initialPly))
+        : game.moves.length
+    );
+    setFlipped(initialFlipped);
     const timer = setTimeout(() => {
       const result = annotateGame(game);
       setAnalyzed(result);
       setAnalyzing(false);
     }, 450);
     return () => clearTimeout(timer);
-  }, [game]);
+  }, [game, initialPly, initialFlipped]);
 
   const active = analyzed || game;
   const moves = active.moves;
   const totalPlies = moves.length;
   const safePly = Math.max(0, Math.min(ply, totalPlies));
   const currentMove: GameMove | null = safePly > 0 ? moves[safePly - 1] : null;
+
+  useEffect(() => {
+    onProgress?.(safePly, flipped);
+  }, [safePly, flipped, onProgress]);
   const fen = currentMove ? currentMove.fenAfter : active.initialFen;
   const lastMove = currentMove
     ? { from: currentMove.from, to: currentMove.to }
@@ -131,15 +158,23 @@ const GameScreen: React.FC<GameScreenProps> = ({
         <Pressable
           style={({ pressed }) => [styles.topButton, pressed && styles.pressed]}
           onPress={onBack}
+          accessibilityLabel="Back to games"
         >
-          <Text style={styles.topButtonText}>{'\u2039 Games'}</Text>
+          <Ionicons name="chevron-back" size={18} color="#d7e3f5" />
+          <Text style={[styles.topButtonText, styles.topButtonTextWithIcon]}>
+            Games
+          </Text>
         </Pressable>
         <Text style={styles.topTitle}>Game analysis</Text>
         <Pressable
           style={({ pressed }) => [styles.topButton, pressed && styles.pressed]}
           onPress={onOpenSettings}
+          accessibilityLabel="Board settings"
         >
-          <Text style={styles.topButtonText}>Board</Text>
+          <Ionicons name="settings-outline" size={15} color="#d7e3f5" />
+          <Text style={[styles.topButtonText, styles.topButtonTextWithIcon]}>
+            Board
+          </Text>
         </Pressable>
       </View>
 
@@ -182,6 +217,116 @@ const GameScreen: React.FC<GameScreenProps> = ({
           ) : null}
         </View>
 
+        <View style={styles.reviewActions}>
+          <Pressable
+            style={[
+              styles.reviewAction,
+              isFavourite && styles.reviewActionFavourite,
+            ]}
+            onPress={() => onToggleFavourite(active)}
+            accessibilityLabel={
+              isFavourite ? 'Remove from favourites' : 'Save game to favourites'
+            }
+          >
+            <Ionicons
+              name={isFavourite ? 'bookmark' : 'bookmark-outline'}
+              size={16}
+              color={isFavourite ? '#3b2900' : '#d9e4f3'}
+            />
+            <Text
+              style={[
+                styles.reviewActionText,
+                isFavourite && styles.reviewActionTextFavourite,
+              ]}
+            >
+              {isFavourite ? 'Saved' : 'Save'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.reviewAction, isDone && styles.reviewActionDone]}
+            onPress={() => onToggleDone(active)}
+            accessibilityLabel={
+              isDone ? 'Mark as not reviewed' : 'Mark game as done'
+            }
+          >
+            <Ionicons
+              name={isDone ? 'checkmark-circle' : 'checkmark-circle-outline'}
+              size={16}
+              color={isDone ? '#082414' : '#d9e4f3'}
+            />
+            <Text
+              style={[
+                styles.reviewActionText,
+                isDone && styles.reviewActionTextDone,
+              ]}
+            >
+              {isDone ? 'Reviewed' : 'Done'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.analysisCard}>
+          <View style={styles.analysisTitleRow}>
+            <Ionicons name="bulb-outline" size={15} color="#ffd166" />
+            <Text style={styles.analysisTitle}>MOVE EXPLANATION</Text>
+          </View>
+          <Text style={styles.explanationHint}>
+            Every move gets a chess.com-style rating and a plain-English
+            explanation. Use the arrow controls under the board to review.
+          </Text>
+          {analyzing ? (
+            <View style={styles.analysisLoading}>
+              <ActivityIndicator color="#6ea8fe" size="small" />
+              <Text style={styles.analysisLoadingText}>
+                Generating the reason for every move and ranking blunders,
+                mistakes and brilliancies...
+              </Text>
+            </View>
+          ) : currentMove ? (
+            <>
+              <View style={styles.analysisHeader}>
+                <ClassBadge cls={currentMove.classification} />
+                <Text style={styles.analysisMove}>
+                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
+              <Text style={styles.whyText}>{currentMove.why}</Text>
+
+              <Text style={styles.whyLabel}>COACH VERDICT</Text>
+              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
+
+              <View style={styles.analysisFooter}>
+                <Text style={styles.sourceText}>
+                  {currentMove.evalSource === 'pgn'
+                    ? 'Evaluation: broadcast PGN annotation'
+                    : 'Evaluation: local heuristic estimate'}
+                </Text>
+                {currentMove.pgnComment ? (
+                  <Text style={styles.pgnComment}>
+                    Broadcast note: {currentMove.pgnComment}
+                  </Text>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.whyLabel}>STARTING POSITION</Text>
+              <Text style={styles.verdictText}>
+                {active.opening ? `${active.opening}. ` : ''}
+                Tap Next or any move chip to step through the game and see
+                each move's rating, idea, and verdict.
+              </Text>
+            </>
+          )}
+        </View>
+
         <View
           style={{
             width: boardSize,
@@ -221,15 +366,17 @@ const GameScreen: React.FC<GameScreenProps> = ({
             style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
             onPress={() => go(0)}
             disabled={safePly === 0}
+            accessibilityLabel="Start of game"
           >
-            <Text style={styles.controlText}>Start</Text>
+            <Ionicons name="play-skip-back" size={17} color="#dce6f5" />
           </Pressable>
           <Pressable
             style={[styles.controlButton, safePly === 0 && styles.controlDisabled]}
             onPress={() => go(safePly - 1)}
             disabled={safePly === 0}
+            accessibilityLabel="Previous move"
           >
-            <Text style={styles.controlText}>Back</Text>
+            <Ionicons name="arrow-back" size={20} color="#dce6f5" />
           </Pressable>
           <Pressable
             style={[
@@ -239,21 +386,28 @@ const GameScreen: React.FC<GameScreenProps> = ({
             ]}
             onPress={() => go(safePly + 1)}
             disabled={safePly >= totalPlies}
+            accessibilityLabel="Next move"
           >
-            <Text style={[styles.controlText, styles.controlPrimaryText]}>Next</Text>
+            <Ionicons name="arrow-forward" size={20} color="#ffffff" />
           </Pressable>
           <Pressable
             style={[styles.controlButton, safePly >= totalPlies && styles.controlDisabled]}
             onPress={() => go(totalPlies)}
             disabled={safePly >= totalPlies}
+            accessibilityLabel="End of game"
           >
-            <Text style={styles.controlText}>End</Text>
+            <Ionicons name="play-skip-forward" size={17} color="#dce6f5" />
           </Pressable>
           <Pressable
             style={[styles.controlButton, flipped && styles.controlActive]}
             onPress={() => setFlipped(!flipped)}
+            accessibilityLabel="Flip board"
           >
-            <Text style={styles.controlText}>Flip</Text>
+            <Ionicons
+              name="swap-vertical"
+              size={18}
+              color={flipped ? '#bcd6ff' : '#dce6f5'}
+            />
           </Pressable>
         </View>
         <Text style={styles.plyCounter}>
@@ -309,60 +463,6 @@ const GameScreen: React.FC<GameScreenProps> = ({
             );
           })}
         </ScrollView>
-
-        <View style={styles.analysisCard}>
-          {analyzing ? (
-            <View style={styles.analysisLoading}>
-              <ActivityIndicator color="#6ea8fe" size="small" />
-              <Text style={styles.analysisLoadingText}>
-                Generating the reason for every move and ranking blunders,
-                mistakes and brilliancies...
-              </Text>
-            </View>
-          ) : currentMove ? (
-            <>
-              <View style={styles.analysisHeader}>
-                <ClassBadge cls={currentMove.classification} />
-                <Text style={styles.analysisMove}>
-                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
-                </Text>
-                <View style={styles.evalChip}>
-                  <Text style={styles.evalChipText}>
-                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
-              <Text style={styles.whyText}>{currentMove.why}</Text>
-
-              <Text style={styles.whyLabel}>COACH VERDICT</Text>
-              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
-
-              <View style={styles.analysisFooter}>
-                <Text style={styles.sourceText}>
-                  {currentMove.evalSource === 'pgn'
-                    ? 'Evaluation: broadcast PGN annotation'
-                    : 'Evaluation: local heuristic estimate'}
-                </Text>
-                {currentMove.pgnComment ? (
-                  <Text style={styles.pgnComment}>
-                    Broadcast note: {currentMove.pgnComment}
-                  </Text>
-                ) : null}
-              </View>
-            </>
-          ) : (
-            <>
-              <Text style={styles.whyLabel}>STARTING POSITION</Text>
-              <Text style={styles.verdictText}>
-                {active.opening ? `${active.opening}. ` : ''}
-                Tap Next or any move chip to step through the game. Every move
-                gets a chess.com-style label and a plain-English explanation.
-              </Text>
-            </>
-          )}
-        </View>
 
         {summary ? (
           <View style={styles.summarySection}>
@@ -450,9 +550,11 @@ const styles = StyleSheet.create({
     borderBottomColor: '#1b212b',
   },
   topButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#1a212c',
     borderRadius: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderWidth: 1,
     borderColor: '#283241',
@@ -464,6 +566,10 @@ const styles = StyleSheet.create({
     color: '#d7e3f5',
     fontSize: 13,
     fontWeight: '700',
+  },
+  topButtonTextWithIcon: {
+    fontSize: 12,
+    marginLeft: 3,
   },
   topTitle: {
     color: '#f2f5f9',
@@ -544,6 +650,42 @@ const styles = StyleSheet.create({
     color: '#788598',
     fontSize: 11,
     marginTop: 6,
+  },
+  reviewActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  reviewAction: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1a222e',
+    borderRadius: 11,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#2c3849',
+  },
+  reviewActionFavourite: {
+    backgroundColor: '#ffd166',
+    borderColor: '#ffd166',
+  },
+  reviewActionDone: {
+    backgroundColor: '#69d89a',
+    borderColor: '#69d89a',
+  },
+  reviewActionText: {
+    color: '#dce7f6',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginLeft: 6,
+  },
+  reviewActionTextFavourite: {
+    color: '#3b2900',
+  },
+  reviewActionTextDone: {
+    color: '#082414',
   },
   analyzingOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -660,7 +802,25 @@ const styles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     borderColor: '#252f3e',
-    marginBottom: 16,
+    marginBottom: 12,
+  },
+  analysisTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  analysisTitle: {
+    color: '#ffd166',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 1,
+    marginLeft: 6,
+  },
+  explanationHint: {
+    color: '#8c9aae',
+    fontSize: 11.5,
+    lineHeight: 16.5,
+    marginBottom: 10,
   },
   analysisLoading: {
     flexDirection: 'row',
