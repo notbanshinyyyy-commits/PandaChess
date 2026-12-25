@@ -3,11 +3,11 @@ import {
   Animated,
   Easing,
   Image,
-  Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import type { GestureResponderEvent } from 'react-native';
 import { classColors, classGlyphs } from '../themes';
 import { BoardTheme, MoveClass, PieceColor, PieceStyle } from '../types';
 
@@ -77,6 +77,7 @@ export type BoardProps = {
   legalTargets?: string[];
   flipped?: boolean;
   coordinates?: boolean;
+  animate?: boolean;
 };
 
 type PieceViewProps = {
@@ -157,6 +158,14 @@ type BoardTransition = {
   fen: string;
   pieces: TransitionPiece[];
   progress: Animated.Value;
+};
+
+type BoardTouchStart = {
+  pageX: number;
+  pageY: number;
+  locationX: number;
+  locationY: number;
+  moved: boolean;
 };
 
 const findTransitionPieces = (
@@ -246,6 +255,7 @@ const BoardComponent: React.FC<BoardProps> = ({
   legalTargets,
   flipped = false,
   coordinates = true,
+  animate = true,
 }) => {
   const cell = Math.max(8, Math.floor((size - 4) / 8));
   const boardSize = size;
@@ -261,10 +271,47 @@ const BoardComponent: React.FC<BoardProps> = ({
   const legalBorder = Math.max(2, Math.round(cell * 0.06));
   const [transition, setTransition] = useState<BoardTransition | null>(null);
   const previousFenRef = useRef(fen);
+  const touchStartRef = useRef<BoardTouchStart | null>(null);
+  const handleTouchStart = (event: GestureResponderEvent) => {
+    const { pageX, pageY, locationX, locationY } = event.nativeEvent;
+    touchStartRef.current = {
+      pageX,
+      pageY,
+      locationX,
+      locationY,
+      moved: false,
+    };
+  };
+  const handleTouchMove = (event: GestureResponderEvent) => {
+    const start = touchStartRef.current;
+    if (!start || start.moved) return;
+    const dx = event.nativeEvent.pageX - start.pageX;
+    const dy = event.nativeEvent.pageY - start.pageY;
+    if (dx * dx + dy * dy > 100) start.moved = true;
+  };
+  const handleTouchEnd = (event: GestureResponderEvent) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.moved || !onSquarePress) return;
+    const dx = event.nativeEvent.pageX - start.pageX;
+    const dy = event.nativeEvent.pageY - start.pageY;
+    if (dx * dx + dy * dy > 100) return;
+    const col = Math.floor(start.locationX / cell);
+    const row = Math.floor(start.locationY / cell);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return;
+    const entry = cells[row * 8 + col];
+    if (entry) onSquarePress(entry.square);
+  };
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+  };
   useLayoutEffect(() => {
     const previousFen = previousFenRef.current;
     previousFenRef.current = fen;
-    if (!previousFen || previousFen === fen) return;
+    if (!animate || !previousFen || previousFen === fen) {
+      setTransition(null);
+      return;
+    }
     const pieces = findTransitionPieces(previousFen, fen);
     if (pieces.length === 0) {
       setTransition(null);
@@ -287,7 +334,7 @@ const BoardComponent: React.FC<BoardProps> = ({
     return () => {
       animation.stop();
     };
-  }, [fen]);
+  }, [fen, animate]);
   const indexBySquare: Record<string, number> = {};
   cells.forEach((entry, idx) => {
     indexBySquare[entry.square] = idx;
@@ -589,16 +636,18 @@ const BoardComponent: React.FC<BoardProps> = ({
                   </View>
                 </>
               ) : null}
-              {onSquarePress ? (
-                <Pressable
-                  onPress={() => onSquarePress(entry.square)}
-                  style={styles.cellTap}
-                  accessibilityLabel={`Square ${entry.square}`}
-                />
-              ) : null}
             </View>
           );
         })}
+        {onSquarePress ? (
+          <View
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchCancel}
+            style={styles.cellTap}
+          />
+        ) : null}
         {arrowViews.length > 0 ? (
           <View
             pointerEvents="none"

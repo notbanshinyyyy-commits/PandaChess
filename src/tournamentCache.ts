@@ -176,6 +176,23 @@ export const loadCachedTournamentGames = async (
   }
 };
 
+export const loadAllCachedTournamentGames = async (): Promise<
+  Record<string, Game[]>
+> => {
+  const gamesById: Record<string, Game[]> = {};
+  try {
+    const index = await readIndex();
+    const ids = Object.keys(index.entries);
+    for (const id of ids) {
+      const games = await loadCachedTournamentGames(id);
+      if (games) gamesById[id] = games;
+    }
+  } catch {
+    return gamesById;
+  }
+  return gamesById;
+};
+
 export const saveCachedTournamentGames = (
   id: string,
   games: Game[]

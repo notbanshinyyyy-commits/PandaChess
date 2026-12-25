@@ -9,8 +9,12 @@ import {
 } from './types';
 
 const BROADCAST_LIST_URL = 'https://lichess.org/api/broadcast?nb=100';
+const BROADCAST_TOP_URL = 'https://lichess.org/api/broadcast/top';
+const BROADCAST_TOUR_URL = 'https://lichess.org/api/broadcast/';
 const ROUND_PGN_URL = 'https://lichess.org/api/broadcast/round/';
 const SAMPLE_TOURNAMENT_ID = 'sample-classics';
+
+const MAX_TOP_PAGE = 20;
 
 export type LoadUpdate = {
   games: Game[];
@@ -21,11 +25,20 @@ export type LoadUpdate = {
 export type LoadResult = {
   games: Game[];
   offline: boolean;
+  roundCount?: number;
+  tour?: BroadcastTour;
 };
 
 export type CatalogResult = {
   tournaments: TournamentOption[];
   defaultTournamentId: string;
+  offline: boolean;
+};
+
+export type CatalogPageResult = {
+  tournaments: TournamentOption[];
+  page: number;
+  hasMore: boolean;
   offline: boolean;
 };
 
@@ -69,8 +82,11 @@ const parseTourList = (text: string): BroadcastTour[] => {
   return tours;
 };
 
+const roundIsFinished = (round: BroadcastRound): boolean =>
+  round.finished === true || typeof round.finishedAt === 'number';
+
 const roundHasStarted = (round: BroadcastRound): boolean => {
-  if (round.finished) return true;
+  if (roundIsFinished(round)) return true;
   if (typeof round.startsAt === 'number' && round.startsAt <= Date.now()) {
     return true;
   }
@@ -129,7 +145,7 @@ export const fetchTournamentCatalog = async (): Promise<CatalogResult> => {
       const rounds = tour.rounds || [];
       if (rounds.length === 0) continue;
       const live = rounds.some(
-        (round) => !round.finished && roundHasStarted(round)
+        (round) => !roundIsFinished(round) && roundHasStarted(round)
       );
       options.push({
         id: tour.id,
@@ -158,6 +174,90 @@ export const fetchTournamentCatalog = async (): Promise<CatalogResult> => {
   }
 };
 
+type TopBroadcastEntry = {
+  tour?: BroadcastTour;
+  round?: BroadcastRound;
+  group?: string;
+};
+
+const parseTopEntries = (rawEntries: unknown[]): TournamentOption[] => {
+  const options: TournamentOption[] = [];
+  const seen = new Set<string>();
+  rawEntries.forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const entry = raw as TopBroadcastEntry;
+    const tour = entry.tour;
+    const round = entry.round;
+    if (!tour || typeof tour.id !== 'string' || typeof tour.name !== 'string') {
+      return;
+    }
+    if (seen.has(tour.id)) return;
+    const rounds: BroadcastRound[] =
+      round && typeof round.id === 'string' && typeof round.name === 'string'
+        ? [round]
+        : Array.isArray(tour.rounds)
+        ? tour.rounds
+        : [];
+    if (rounds.length === 0) return;
+    seen.add(tour.id);
+    const live = rounds.some(
+      (item) => !roundIsFinished(item) && roundHasStarted(item)
+    );
+    options.push({
+      id: tour.id,
+      name: tour.name,
+      location: tour.info?.location || '',
+      group: entry.group || tour.group,
+      roundCount: rounds.length,
+      live,
+      tour: {
+        ...tour,
+        rounds,
+        defaultRoundId: round?.id || tour.defaultRoundId,
+        group: entry.group || tour.group,
+      },
+      needsRoundDetails: true,
+    });
+  });
+  return options;
+};
+
+export const fetchTournamentCatalogPage = async (
+  page: number
+): Promise<CatalogPageResult> => {
+  const safePage = Math.max(1, Math.min(MAX_TOP_PAGE, Math.round(page)));
+  try {
+    const response = await fetchWithTimeout(
+      `${BROADCAST_TOP_URL}?page=${safePage}`,
+      20000
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = (await response.json()) as {
+      active?: unknown;
+      past?: { currentPageResults?: unknown; nextPage?: number | null };
+    };
+    const entries: unknown[] = [];
+    if (Array.isArray(data.active)) entries.push(...data.active);
+    if (Array.isArray(data.past?.currentPageResults)) {
+      entries.push(...data.past.currentPageResults);
+    }
+    const tournaments = parseTopEntries(entries);
+    return {
+      tournaments,
+      page: safePage,
+      hasMore: safePage < MAX_TOP_PAGE && data.past?.nextPage != null,
+      offline: false,
+    };
+  } catch {
+    return {
+      tournaments: [],
+      page: safePage,
+      hasMore: false,
+      offline: true,
+    };
+  }
+};
+
 export const fetchTournamentGames = async (
   tournament: TournamentOption,
   onUpdate?: (update: LoadUpdate) => void
@@ -168,9 +268,46 @@ export const fetchTournamentGames = async (
     return { games: samples, offline: true };
   }
 
-  const rounds = (tournament.tour.rounds || []).filter(
-    (round) => !!round.id
-  );
+  let tour = tournament.tour;
+  let needsRoundDetails = !!tournament.needsRoundDetails;
+  if (needsRoundDetails) {
+    try {
+      const response = await fetchWithTimeout(
+        `${BROADCAST_TOUR_URL}${encodeURIComponent(tournament.id)}`,
+        20000
+      );
+      if (response.ok) {
+        const data = (await response.json()) as {
+          tour?: BroadcastTour;
+          rounds?: BroadcastRound[];
+          defaultRoundId?: string;
+          group?: string;
+        };
+        const detailRounds = Array.isArray(data.rounds)
+          ? data.rounds
+          : Array.isArray(data.tour?.rounds)
+          ? data.tour?.rounds || []
+          : [];
+        if (detailRounds.length > 0) {
+          tour = {
+            ...tour,
+            ...(data.tour || {}),
+            rounds: detailRounds,
+            defaultRoundId:
+              data.defaultRoundId ||
+              data.tour?.defaultRoundId ||
+              tour.defaultRoundId,
+            group: data.group || data.tour?.group || tour.group,
+          };
+          needsRoundDetails = false;
+        }
+      }
+    } catch {
+      needsRoundDetails = true;
+    }
+  }
+
+  const rounds = (tour.rounds || []).filter((round) => !!round.id);
   if (rounds.length === 0) {
     const samples = loadSampleGames();
     onUpdate?.({ games: samples, done: 1, total: 1 });
@@ -203,11 +340,10 @@ export const fetchTournamentGames = async (
         const pgn = await response.text();
         const games = parsePgnGames(pgn, {
           idPrefix: `${tournament.id}-${round.id}`,
-          broadcastName: tournament.tour.name,
-          broadcastUrl: tournament.tour.url,
-          location:
-            tournament.tour.info?.location || tournament.location || '',
-          event: tournament.tour.name,
+          broadcastName: tour.name,
+          broadcastUrl: tour.url,
+          location: tour.info?.location || tournament.location || '',
+          event: tour.name,
           roundName: round.name || `Round ${index + 1}`,
         });
         buckets[index] = games;
@@ -230,5 +366,7 @@ export const fetchTournamentGames = async (
   return {
     games,
     offline: succeeded === 0 && failed > 0,
+    roundCount: rounds.length,
+    tour: needsRoundDetails ? undefined : tour,
   };
 };

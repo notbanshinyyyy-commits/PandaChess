@@ -172,4 +172,12 @@ export type TournamentOption = {
   roundCount: number;
   live: boolean;
   tour: BroadcastTour;
+  needsRoundDetails?: boolean;
+};
+
+export type PlayerTournamentCheck = {
+  id: string;
+  name: string;
+  status: 'waiting' | 'checking' | 'checked';
+  matches: number;
 };

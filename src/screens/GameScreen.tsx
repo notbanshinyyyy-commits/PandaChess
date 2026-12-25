@@ -20,6 +20,7 @@ import {
   describeVerdict,
   detectFeatures,
   evaluateChess,
+  formatCp,
   formatEval,
 } from '../chessAnalysis';
 import { classColors, classGlyphs } from '../themes';
@@ -47,6 +48,19 @@ const whiteShareForEval = (score: EvalScore | null | undefined): number => {
   if (score.mate != null) return score.mate > 0 ? 1 : 0;
   const clamped = Math.max(-1000, Math.min(1000, score.cp));
   return 0.5 + clamped / 2000;
+};
+
+const formatSideEval = (
+  score: EvalScore | null,
+  side: 'w' | 'b'
+): string => {
+  const label = side === 'w' ? 'W' : 'B';
+  if (!score) return `${label} ?`;
+  if (score.mate != null) {
+    const mate = side === 'w' ? score.mate : -score.mate;
+    return `${label} ${mate > 0 ? `M${mate}` : `M-${Math.abs(mate)}`}`;
+  }
+  return `${label} ${formatCp(side === 'w' ? score.cp : -score.cp)}`;
 };
 
 export type GameScreenProps = {
@@ -125,12 +139,14 @@ const GameScreen: React.FC<GameScreenProps> = ({
   onOpenSettings,
 }) => {
   const { width } = useWindowDimensions();
-  const boardSidePadding = 8;
+  const boardSidePadding = 4;
+  const boardRowBleed = 16 - boardSidePadding;
   const evalBarWidth = 11;
-  const evalBarGap = 5;
+  const evalColumnWidth = 34;
+  const evalBarGap = 2;
   const boardRequest = Math.min(
     Math.max(
-      width - boardSidePadding * 2 - evalBarWidth - evalBarGap,
+      width - boardSidePadding * 2 - evalColumnWidth - evalBarGap,
       220
     ),
     480
@@ -249,7 +265,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
       if (cancelled || !result) return;
       analysisCacheRef.current[displayFen] = result;
       setPositionAnalysisState({ fen: displayFen, analysis: result });
-    }, 180);
+    }, 300);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -266,10 +282,22 @@ const GameScreen: React.FC<GameScreenProps> = ({
   const secondSuggestion = positionAnalysis?.second || null;
   const evalScore = positionAnalysis?.evalScore || null;
   const variationEvalScore = positionAnalysis?.evalScore || variationEval;
+  const startEval =
+    currentMove == null && moves.length > 0 ? moves[0].evalBefore || null : null;
   const displayEvalScore =
     positionAnalysis?.evalScore ||
     (variationActive ? variationEval : currentMove?.evalAfter) ||
+    startEval ||
     null;
+  const whiteAtBottom = !flipped;
+  const topEvalLabel = formatSideEval(
+    displayEvalScore,
+    whiteAtBottom ? 'b' : 'w'
+  );
+  const bottomEvalLabel = formatSideEval(
+    displayEvalScore,
+    whiteAtBottom ? 'w' : 'b'
+  );
   const evalWhiteHeight = Math.round(
     boardSize * whiteShareForEval(displayEvalScore)
   );
@@ -304,13 +332,22 @@ const GameScreen: React.FC<GameScreenProps> = ({
   const summary = active.summary;
   const resultLabel = active.result === '1/2-1/2' ? '\u00bd-\u00bd' : active.result || '*';
 
+  const clearBoardInput = () => {
+    if (variationActive) {
+      resetVariation();
+    } else if (selectedSquare || legalTargets.length > 0) {
+      setSelectedSquare(null);
+      setLegalTargets([]);
+    }
+  };
+
   const go = (nextPly: number) => {
-    resetVariation();
+    clearBoardInput();
     setPly(Math.max(0, Math.min(totalPlies, nextPly)));
   };
 
   const stepPly = (delta: number) => {
-    resetVariation();
+    clearBoardInput();
     setPly((current) =>
       Math.max(0, Math.min(totalPlies, current + delta))
     );
@@ -658,25 +695,54 @@ const GameScreen: React.FC<GameScreenProps> = ({
         <View
           style={[
             styles.boardRow,
-            { marginHorizontal: -boardSidePadding },
+            { marginHorizontal: -boardRowBleed },
           ]}
         >
           <View
             style={[
-              styles.evalBar,
-              { width: evalBarWidth, height: boardSize, marginRight: evalBarGap },
+              styles.evalColumn,
+              {
+                width: evalColumnWidth,
+                height: boardSize,
+                marginRight: evalBarGap,
+              },
             ]}
           >
             <View
               style={[
-                styles.evalBarWhite,
-                {
-                  height: evalWhiteHeight,
-                  top: flipped ? 0 : undefined,
-                  bottom: flipped ? undefined : 0,
-                },
+                styles.evalBar,
+                { width: evalBarWidth, height: boardSize },
               ]}
-            />
+            >
+              <View
+                style={[
+                  styles.evalBarWhite,
+                  {
+                    height: evalWhiteHeight,
+                    top: flipped ? 0 : undefined,
+                    bottom: flipped ? undefined : 0,
+                  },
+                ]}
+              />
+            </View>
+            <View style={[styles.evalScoreBadge, styles.evalScoreTop]}>
+              <Text
+                allowFontScaling={false}
+                style={styles.evalScoreText}
+                numberOfLines={1}
+              >
+                {topEvalLabel}
+              </Text>
+            </View>
+            <View style={[styles.evalScoreBadge, styles.evalScoreBottom]}>
+              <Text
+                allowFontScaling={false}
+                style={styles.evalScoreText}
+                numberOfLines={1}
+              >
+                {bottomEvalLabel}
+              </Text>
+            </View>
           </View>
           <View style={{ width: boardSize, height: boardSize }}>
             <Board
@@ -692,6 +758,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
               legalTargets={selectedSquare ? legalTargets : []}
               flipped={flipped}
               coordinates={showCoords}
+              animate={false}
             />
             {analyzing ? (
               <View style={styles.analyzingOverlay} pointerEvents="none">
@@ -1024,6 +1091,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
+  evalColumn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   evalBar: {
     backgroundColor: '#1b1e23',
     borderRadius: 6,
@@ -1036,6 +1107,29 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: '#f2f0e8',
+  },
+  evalScoreBadge: {
+    position: 'absolute',
+    zIndex: 2,
+    minWidth: 32,
+    alignItems: 'center',
+    paddingHorizontal: 2,
+    paddingVertical: 1,
+    borderRadius: 4,
+    backgroundColor: 'rgba(14, 17, 22, 0.92)',
+    borderWidth: 1,
+    borderColor: '#4a5668',
+  },
+  evalScoreTop: {
+    top: 2,
+  },
+  evalScoreBottom: {
+    bottom: 2,
+  },
+  evalScoreText: {
+    color: '#f4f7fb',
+    fontSize: 8.5,
+    fontWeight: '800',
   },
   variationPill: {
     position: 'absolute',

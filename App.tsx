@@ -15,6 +15,7 @@ import GameScreen from './src/screens/GameScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import {
   fetchTournamentCatalog,
+  fetchTournamentCatalogPage,
   fetchTournamentGames,
   loadSampleGames,
 } from './src/broadcast';
@@ -26,6 +27,7 @@ import {
   savePersistedState,
 } from './src/storage';
 import {
+  loadAllCachedTournamentGames,
   loadCachedCatalog,
   loadCachedTournamentGames,
   saveCachedCatalog,
@@ -38,7 +40,13 @@ import {
   pieceColorPalettes,
   pieceStyles,
 } from './src/themes';
-import { Game, PlayerTimeframe, TabId, TournamentOption } from './src/types';
+import {
+  Game,
+  PlayerTimeframe,
+  PlayerTournamentCheck,
+  TabId,
+  TournamentOption,
+} from './src/types';
 
 type LoadTournamentOptions = {
   silent?: boolean;
@@ -63,6 +71,9 @@ export default function App() {
   const [playerTimeframe, setPlayerTimeframe] =
     useState<PlayerTimeframe>('month3');
   const [playerGames, setPlayerGames] = useState<Game[]>([]);
+  const [playerChecked, setPlayerChecked] = useState<PlayerTournamentCheck[]>(
+    []
+  );
   const [playerSearching, setPlayerSearching] = useState(false);
   const [playerSearchProgress, setPlayerSearchProgress] = useState({
     done: 0,
@@ -72,6 +83,8 @@ export default function App() {
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(
     null
   );
+  const [catalogLoadingMore, setCatalogLoadingMore] = useState(false);
+  const [catalogCanLoadMore, setCatalogCanLoadMore] = useState(true);
   const [favourites, setFavourites] = useState<Record<string, Game>>({});
   const [done, setDone] = useState<Record<string, Game>>({});
   const [initialPly, setInitialPly] = useState<number | null>(null);
@@ -83,6 +96,9 @@ export default function App() {
   const playerRequestRef = useRef(0);
   const tournamentCacheRef = useRef<Record<string, Game[]>>({});
   const persistedCacheRef = useRef<Record<string, boolean>>({});
+  const catalogPageRef = useRef(5);
+  const catalogMoreLoadingRef = useRef(false);
+  const toursRef = useRef<TournamentOption[]>([]);
   const progressRef = useRef({ ply: 0, flipped: false });
   const progressSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -110,6 +126,7 @@ export default function App() {
     done,
     selectedGame,
   };
+  toursRef.current = tours;
 
   const saveNow = useCallback(async () => {
     if (!hydratedRef.current) return;
@@ -129,6 +146,44 @@ export default function App() {
       lastFlipped: latest.selectedGame ? viewed.flipped : false,
     };
     await savePersistedState(snapshot);
+  }, []);
+
+  const loadMoreTours = useCallback(async () => {
+    if (catalogMoreLoadingRef.current) return;
+    const page = catalogPageRef.current;
+    if (page > 20) {
+      setCatalogCanLoadMore(false);
+      return;
+    }
+    catalogMoreLoadingRef.current = true;
+    setCatalogLoadingMore(true);
+    try {
+      const result = await fetchTournamentCatalogPage(page);
+      if (result.offline) return;
+      catalogPageRef.current = page + 1;
+      const current = toursRef.current;
+      const seen = new Set(current.map((tournament) => tournament.id));
+      const fresh = result.tournaments.filter(
+        (tournament) => !seen.has(tournament.id)
+      );
+      if (fresh.length > 0) {
+        const merged = [...current, ...fresh];
+        toursRef.current = merged;
+        setTours(merged);
+        void saveCachedCatalog(
+          merged,
+          latestRef.current.selectedTournamentId || merged[0].id
+        );
+      }
+      if (!result.hasMore || catalogPageRef.current > 20) {
+        setCatalogCanLoadMore(false);
+      }
+    } catch {
+      return;
+    } finally {
+      catalogMoreLoadingRef.current = false;
+      setCatalogLoadingMore(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -163,6 +218,26 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void loadAllCachedTournamentGames().then((cached) => {
+        if (!active) return;
+        Object.keys(cached).forEach((id) => {
+          if (!tournamentCacheRef.current[id]) {
+            tournamentCacheRef.current[id] = cached[id];
+            persistedCacheRef.current[id] = true;
+          }
+        });
+      });
+    }, 900);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -223,6 +298,29 @@ export default function App() {
           tournamentCacheRef.current[tournament.id] = result.games;
           persistedCacheRef.current[tournament.id] = true;
           void saveCachedTournamentGames(tournament.id, result.games);
+          const resolvedTour = result.tour;
+          const resolvedRoundCount = result.roundCount;
+          if (resolvedTour && resolvedRoundCount) {
+            setTours((previous) =>
+              previous.map((item) =>
+                item.id === tournament.id
+                  ? {
+                      ...item,
+                      roundCount: resolvedRoundCount,
+                      tour: resolvedTour,
+                      needsRoundDetails: false,
+                      live: (resolvedTour.rounds || []).some(
+                        (round) =>
+                          round.finished !== true &&
+                          typeof round.finishedAt !== 'number' &&
+                          typeof round.startsAt === 'number' &&
+                          round.startsAt <= Date.now()
+                      ),
+                    }
+                  : item
+              )
+            );
+          }
         }
         if (requestRef.current !== requestId) return;
         if (options?.silent) {
@@ -377,6 +475,7 @@ export default function App() {
     if (activeTab !== 'players') {
       playerRequestRef.current += 1;
       setPlayerGames([]);
+      setPlayerChecked([]);
       setPlayerSearching(false);
       setPlayerSearchProgress({ done: 0, total: 0 });
       return;
@@ -385,6 +484,7 @@ export default function App() {
     if (!query) {
       playerRequestRef.current += 1;
       setPlayerGames([]);
+      setPlayerChecked([]);
       setPlayerSearching(false);
       setPlayerSearchProgress({ done: 0, total: 0 });
       return;
@@ -393,6 +493,7 @@ export default function App() {
     const requestId = playerRequestRef.current + 1;
     playerRequestRef.current = requestId;
     setPlayerGames([]);
+    setPlayerChecked([]);
     setPlayerSearchProgress({ done: 0, total: 0 });
     setPlayerSearching(true);
     const timer = setTimeout(async () => {
@@ -432,6 +533,21 @@ export default function App() {
         if (stamps.length === 0) return true;
         return Math.max(...stamps) >= cutoff;
       });
+      const checks: Record<string, PlayerTournamentCheck> = {};
+      eligibleTours.forEach((tour) => {
+        checks[tour.id] = {
+          id: tour.id,
+          name: tour.name,
+          status: 'waiting',
+          matches: 0,
+        };
+      });
+      const publishChecks = () => {
+        if (cancelled || playerRequestRef.current !== requestId) return;
+        setPlayerChecked(
+          Object.keys(checks).map((id) => ({ ...checks[id] }))
+        );
+      };
       const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
       const matchesPlayer = (game: Game): boolean => {
         const white = game.white.toLowerCase();
@@ -443,27 +559,33 @@ export default function App() {
       };
       const seenIds: Record<string, boolean> = {};
       const collected: Game[] = [];
-      const addMatches = (list: Game[]) => {
-        let added = false;
+      const addMatches = (list: Game[], tournamentId: string) => {
+        let added = 0;
         list.forEach((game) => {
           if (seenIds[game.id] || !matchesPlayer(game)) return;
           seenIds[game.id] = true;
           collected.push(game);
-          added = true;
+          added += 1;
         });
-        if (added) {
+        if (added > 0) {
           const sorted = collected
             .slice()
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
           setPlayerGames(sorted);
         }
+        const check = checks[tournamentId];
+        if (check) {
+          check.matches += added;
+          check.status = 'checked';
+        }
       };
       const queue: TournamentOption[] = [];
       eligibleTours.forEach((tour) => {
         const cached = tournamentCacheRef.current[tour.id];
-        if (cached) addMatches(cached);
+        if (cached) addMatches(cached, tour.id);
         else queue.push(tour);
       });
+      publishChecks();
       const total = eligibleTours.length;
       let done = total - queue.length;
       setPlayerSearchProgress({ done, total });
@@ -477,18 +599,27 @@ export default function App() {
         while (!cancelled && playerRequestRef.current === requestId) {
           const tournament = queue.shift();
           if (!tournament) return;
+          const check = checks[tournament.id];
+          if (check) {
+            check.status = 'checking';
+            publishChecks();
+          }
           try {
             const result = await fetchTournamentGames(tournament);
+            if (cancelled || playerRequestRef.current !== requestId) return;
             const skipOfflineFallback =
               result.offline && tournament.roundCount > 0;
             if (!skipOfflineFallback) {
               tournamentCacheRef.current[tournament.id] = result.games;
-              if (!cancelled && playerRequestRef.current === requestId) {
-                addMatches(result.games);
-              }
+              addMatches(result.games, tournament.id);
             }
-          } catch {}
-          if (cancelled || playerRequestRef.current !== requestId) return;
+            if (check) check.status = 'checked';
+            publishChecks();
+          } catch {
+            if (cancelled || playerRequestRef.current !== requestId) return;
+            if (check) check.status = 'checked';
+            publishChecks();
+          }
           done += 1;
           setPlayerSearchProgress({ done, total });
         }
@@ -559,6 +690,7 @@ export default function App() {
           persistedCacheRef.current[tournament.id] = true;
           void saveCachedTournamentGames(tournament.id, memoryCached);
         }
+        void loadTournament(tournament, { silent: true });
         return;
       }
       const requestId = requestRef.current + 1;
@@ -578,7 +710,7 @@ export default function App() {
           void loadTournament(tournament, { silent: true });
           return;
         }
-        await loadTournament(tournament);
+        await loadTournament(tournament, { preserveGames: true });
       })();
     },
     [loadTournament]
@@ -589,7 +721,7 @@ export default function App() {
       tours.find((item) => item.id === selectedTournamentId) || tours[0];
     if (tournament) {
       setSelectedTournamentId(tournament.id);
-      void loadTournament(tournament);
+      void loadTournament(tournament, { preserveGames: true });
     } else {
       setGames(loadSampleGames());
       setOffline(true);
@@ -676,6 +808,11 @@ export default function App() {
             progressDone={progress.done}
             progressTotal={progress.total}
             tournaments={tours}
+            catalogLoadingMore={catalogLoadingMore}
+            catalogCanLoadMore={catalogCanLoadMore}
+            onLoadMoreTournaments={() => {
+              void loadMoreTours();
+            }}
             selectedTournamentId={selectedTournamentId}
             onSelectTournament={handleSelectTournament}
             activeTab={activeTab}
@@ -687,6 +824,7 @@ export default function App() {
             playerTimeframe={playerTimeframe}
             onChangePlayerTimeframe={setPlayerTimeframe}
             playerGames={playerGames}
+            playerChecked={playerChecked}
             playerSearching={playerSearching}
             playerSearchProgress={playerSearchProgress}
             favouriteGames={favourites}

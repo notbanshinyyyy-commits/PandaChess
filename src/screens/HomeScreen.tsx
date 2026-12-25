@@ -18,6 +18,7 @@ import {
   Game,
   PieceStyle,
   PlayerTimeframe,
+  PlayerTournamentCheck,
   TabId,
   TournamentOption,
 } from '../types';
@@ -77,6 +78,9 @@ export type HomeScreenProps = {
   progressDone: number;
   progressTotal: number;
   tournaments: TournamentOption[];
+  catalogLoadingMore: boolean;
+  catalogCanLoadMore: boolean;
+  onLoadMoreTournaments: () => void;
   selectedTournamentId: string | null;
   onSelectTournament: (tournament: TournamentOption) => void;
   activeTab: TabId;
@@ -88,6 +92,7 @@ export type HomeScreenProps = {
   playerTimeframe: PlayerTimeframe;
   onChangePlayerTimeframe: (value: PlayerTimeframe) => void;
   playerGames: Game[];
+  playerChecked: PlayerTournamentCheck[];
   playerSearching: boolean;
   playerSearchProgress: { done: number; total: number };
   favouriteGames: Record<string, Game>;
@@ -107,6 +112,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   progressDone,
   progressTotal,
   tournaments,
+  catalogLoadingMore,
+  catalogCanLoadMore,
+  onLoadMoreTournaments,
   selectedTournamentId,
   onSelectTournament,
   activeTab,
@@ -118,6 +126,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   playerTimeframe,
   onChangePlayerTimeframe,
   playerGames,
+  playerChecked,
   playerSearching,
   playerSearchProgress,
   favouriteGames,
@@ -204,6 +213,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
           playerTournaments.length === 1 ? '' : 's'
         }`
       : '';
+  const playerCheckedCount = playerChecked.filter(
+    (item) => item.status === 'checked'
+  ).length;
 
   const tournamentMeta = (tournament: TournamentOption): string =>
     [
@@ -270,7 +282,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
               dropdownOpen && styles.dropdownButtonOpen,
               pressed && tournaments.length > 0 && styles.buttonPressed,
             ]}
-            onPress={() => setDropdownOpen((open) => !open)}
+            onPress={() => {
+              const next = !dropdownOpen;
+              setDropdownOpen(next);
+              if (next && catalogCanLoadMore) onLoadMoreTournaments();
+            }}
             disabled={tournaments.length === 0}
           >
             <View style={styles.dropdownIconWrap}>
@@ -353,6 +369,33 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
                   );
                 })}
               </ScrollView>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.loadMoreButton,
+                  pressed && styles.buttonPressed,
+                  (catalogLoadingMore || !catalogCanLoadMore) &&
+                    styles.buttonDisabled,
+                ]}
+                onPress={onLoadMoreTournaments}
+                disabled={catalogLoadingMore || !catalogCanLoadMore}
+              >
+                {catalogLoadingMore ? (
+                  <ActivityIndicator color="#6ea8fe" size="small" />
+                ) : (
+                  <Ionicons
+                    name={catalogCanLoadMore ? 'download-outline' : 'checkmark-done'}
+                    size={15}
+                    color="#9fb4d2"
+                  />
+                )}
+                <Text style={styles.loadMoreText}>
+                  {catalogLoadingMore
+                    ? 'Loading more tournaments...'
+                    : catalogCanLoadMore
+                      ? 'Load more tournaments'
+                      : 'All tournaments loaded'}
+                </Text>
+              </Pressable>
             </View>
           ) : null}
         </View>
@@ -419,6 +462,57 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
               ? 'Showing every tournament this player appeared in during the selected time frame.'
               : 'Search a player to see every tournament they played in during the selected time frame.'}
           </Text>
+          {playerChecked.length > 0 ? (
+            <View style={styles.checkedToursCard}>
+              <View style={styles.checkedToursHeader}>
+                <Text style={[styles.fieldLabel, styles.checkedToursLabel]}>
+                  TOURNAMENTS CHECKED
+                </Text>
+                <Text style={styles.checkedToursCount}>
+                  {`${playerCheckedCount} of ${playerChecked.length}`}
+                </Text>
+              </View>
+              <ScrollView
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+                style={styles.checkedToursScroll}
+              >
+                {playerChecked.map((item) => (
+                  <View key={item.id} style={styles.checkedTourRow}>
+                    {item.status === 'checking' ? (
+                      <ActivityIndicator color="#6ea8fe" size="small" />
+                    ) : item.status === 'checked' ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={14}
+                        color="#69d89a"
+                      />
+                    ) : (
+                      <Ionicons
+                        name="ellipse-outline"
+                        size={14}
+                        color="#5f6d80"
+                      />
+                    )}
+                    <Text style={styles.checkedTourName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.checkedTourStatus}>
+                      {item.status === 'checked'
+                        ? item.matches > 0
+                          ? item.matches === 1
+                            ? '1 match'
+                            : `${item.matches} matches`
+                          : 'No matches'
+                        : item.status === 'checking'
+                          ? 'Checking...'
+                          : 'Waiting'}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
         </>
       ) : (
         <View style={styles.searchWrap}>
@@ -729,7 +823,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
           playerSearch,
           playerTimeframe,
           playerGames,
+          playerChecked,
           playerSearching,
+          catalogLoadingMore,
+          catalogCanLoadMore,
           search,
         ]}
         keyboardShouldPersistTaps="handled"
@@ -1012,6 +1109,22 @@ const styles = StyleSheet.create({
   dropdownScroll: {
     maxHeight: 252,
   },
+  loadMoreButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#202a37',
+    backgroundColor: '#18212d',
+  },
+  loadMoreText: {
+    color: '#9fb4d2',
+    fontSize: 11,
+    fontWeight: '800',
+    marginLeft: 6,
+  },
   dropdownItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1086,6 +1199,53 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     marginTop: 0,
     marginBottom: 12,
+  },
+  checkedToursCard: {
+    backgroundColor: '#141b24',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27303d',
+    paddingHorizontal: 10,
+    paddingTop: 9,
+    paddingBottom: 6,
+    marginBottom: 12,
+  },
+  checkedToursHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  checkedToursLabel: {
+    marginBottom: 0,
+  },
+  checkedToursCount: {
+    color: '#7f8da1',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  checkedToursScroll: {
+    maxHeight: 168,
+  },
+  checkedTourRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 5,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e2733',
+  },
+  checkedTourName: {
+    flex: 1,
+    color: '#d4deea',
+    fontSize: 11,
+    fontWeight: '600',
+    marginLeft: 6,
+    marginRight: 8,
+  },
+  checkedTourStatus: {
+    color: '#8695a8',
+    fontSize: 10,
+    fontWeight: '700',
   },
   timeframeBlock: {
     marginBottom: 8,
