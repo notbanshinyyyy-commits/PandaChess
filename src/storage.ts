@@ -15,6 +15,7 @@ export type PersistedState = {
   activeTab: TabId;
   selectedTournamentId: string | null;
   search: string;
+  playerSearch: string;
   favourites: Record<string, Game>;
   done: Record<string, Game>;
   lastGame: Game | null;
@@ -36,6 +37,7 @@ export const createDefaultPersistedState = (): PersistedState => ({
   activeTab: 'games',
   selectedTournamentId: null,
   search: '',
+  playerSearch: '',
   favourites: {},
   done: {},
   lastGame: null,
@@ -113,7 +115,14 @@ const normalizeSettings = (value: unknown): PersistedSettings => {
 };
 
 const normalizeTab = (value: unknown): TabId => {
-  if (value === 'done' || value === 'favourites' || value === 'games') return value;
+  if (
+    value === 'done' ||
+    value === 'favourites' ||
+    value === 'players' ||
+    value === 'games'
+  ) {
+    return value;
+  }
   return 'games';
 };
 
@@ -134,6 +143,8 @@ export const loadPersistedState = async (): Promise<PersistedState> => {
           ? parsed.selectedTournamentId
           : null,
       search: typeof parsed.search === 'string' ? parsed.search : '',
+      playerSearch:
+        typeof parsed.playerSearch === 'string' ? parsed.playerSearch : '',
       favourites: normalizeGameRecord(parsed.favourites),
       done: normalizeGameRecord(parsed.done),
       lastGame,

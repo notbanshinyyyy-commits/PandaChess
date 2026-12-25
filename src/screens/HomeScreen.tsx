@@ -47,6 +47,12 @@ const TABS: {
     icon: 'bookmark-outline',
     activeIcon: 'bookmark',
   },
+  {
+    id: 'players',
+    label: 'Players',
+    icon: 'people-outline',
+    activeIcon: 'people',
+  },
 ];
 
 const pluralGames = (count: number): string =>
@@ -69,6 +75,8 @@ export type HomeScreenProps = {
   onChangeTab: (tab: TabId) => void;
   search: string;
   onChangeSearch: (value: string) => void;
+  playerSearch: string;
+  onChangePlayerSearch: (value: string) => void;
   favouriteGames: Record<string, Game>;
   doneGames: Record<string, Game>;
   boardTheme: BoardTheme;
@@ -92,6 +100,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   onChangeTab,
   search,
   onChangeSearch,
+  playerSearch,
+  onChangePlayerSearch,
   favouriteGames,
   doneGames,
   boardTheme,
@@ -121,7 +131,24 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
     return games;
   }, [activeTab, doneGames, favouriteGames, games]);
 
+  const playerQuery = playerSearch.trim();
+  const hasQuery =
+    activeTab === 'players'
+      ? playerQuery.length > 0
+      : search.trim().length > 0;
+
   const filteredGames = useMemo(() => {
+    if (activeTab === 'players') {
+      const tokens = playerQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      if (tokens.length === 0) return [];
+      return games.filter((game) => {
+        const matches = (name: string) => {
+          const normalized = name.toLowerCase();
+          return tokens.every((token) => normalized.includes(token));
+        };
+        return matches(game.white) || matches(game.black);
+      });
+    }
     const query = search.trim().toLowerCase();
     if (!query) return tabGames;
     return tabGames.filter((game) => {
@@ -143,15 +170,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [tabGames, search]);
-
-  const hasQuery = search.trim().length > 0;
-
-  const countForTab = (tab: TabId): number => {
-    if (tab === 'done') return Object.keys(doneGames).length;
-    if (tab === 'favourites') return Object.keys(favouriteGames).length;
-    return games.length;
-  };
+  }, [activeTab, games, playerQuery, search, tabGames]);
 
   const tournamentMeta = (tournament: TournamentOption): string =>
     [
@@ -164,11 +183,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   const renderHeader = () => (
     <View style={styles.listHeader}>
       <Text style={styles.intro}>
-        Every game from each tournament round, with save, done, and player
-        search controls.
+        All games from every round of every listed tournament. Choose a
+        tournament, search by player, and keep favourites or reviewed games.
       </Text>
 
-      {loading && activeTab === 'games' ? (
+      {loading && (activeTab === 'games' || activeTab === 'players') ? (
         <View style={styles.statusCard}>
           <ActivityIndicator color="#6ea8fe" size="small" />
           <View style={styles.statusTextWrap}>
@@ -194,7 +213,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       ) : null}
 
-      {activeTab === 'games' ? (
+      {activeTab === 'games' || activeTab === 'players' ? (
         <View style={styles.tournamentBlock}>
           <Text style={styles.fieldLabel}>TOURNAMENT</Text>
           <Pressable
@@ -289,44 +308,81 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       ) : null}
 
-      <View style={styles.searchWrap}>
-        <Ionicons name="search-outline" size={18} color="#7f8da1" />
-        <TextInput
-          value={search}
-          onChangeText={onChangeSearch}
-          placeholder={
-            activeTab === 'games'
-              ? 'Search player, tournament, opening...'
-              : activeTab === 'done'
-                ? 'Search reviewed games...'
-                : 'Search favourite games...'
-          }
-          placeholderTextColor="#667383"
-          style={styles.searchInput}
-          autoCorrect={false}
-          autoCapitalize="none"
-          returnKeyType="search"
-          selectionColor="#6ea8fe"
-        />
-        {search.length > 0 ? (
-          <Pressable
-            onPress={() => onChangeSearch('')}
-            style={styles.searchClear}
-            accessibilityLabel="Clear search"
-          >
-            <Ionicons name="close-circle" size={18} color="#8b99ac" />
-          </Pressable>
-        ) : null}
-      </View>
+      {activeTab === 'players' ? (
+        <>
+          <View style={styles.searchWrap}>
+            <Ionicons name="people-outline" size={18} color="#7f8da1" />
+            <TextInput
+              value={playerSearch}
+              onChangeText={onChangePlayerSearch}
+              placeholder="Search a player in this tournament..."
+              placeholderTextColor="#667383"
+              style={styles.searchInput}
+              autoCorrect={false}
+              autoCapitalize="none"
+              returnKeyType="search"
+              selectionColor="#6ea8fe"
+            />
+            {playerSearch.length > 0 ? (
+              <Pressable
+                onPress={() => onChangePlayerSearch('')}
+                style={styles.searchClear}
+                accessibilityLabel="Clear player search"
+              >
+                <Ionicons name="close-circle" size={18} color="#8b99ac" />
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={styles.playerHint}>
+            Shows every game by that player across all rounds of{' '}
+            {selectedTournament
+              ? selectedTournament.name
+              : 'the selected tournament'}
+            .
+          </Text>
+        </>
+      ) : (
+        <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={18} color="#7f8da1" />
+          <TextInput
+            value={search}
+            onChangeText={onChangeSearch}
+            placeholder={
+              activeTab === 'games'
+                ? 'Search player, tournament, opening...'
+                : activeTab === 'done'
+                  ? 'Search reviewed games...'
+                  : 'Search favourite games...'
+            }
+            placeholderTextColor="#667383"
+            style={styles.searchInput}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            selectionColor="#6ea8fe"
+          />
+          {search.length > 0 ? (
+            <Pressable
+              onPress={() => onChangeSearch('')}
+              style={styles.searchClear}
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color="#8b99ac" />
+            </Pressable>
+          ) : null}
+        </View>
+      )}
 
       {!loading && filteredGames.length > 0 ? (
         <View style={styles.sectionRow}>
           <Text style={styles.sectionTitle}>
             {activeTab === 'games'
               ? 'Tournament games'
-              : activeTab === 'done'
-                ? 'Reviewed games'
-                : 'Favourite games'}
+              : activeTab === 'players'
+                ? 'Player tournament games'
+                : activeTab === 'done'
+                  ? 'Reviewed games'
+                  : 'Favourite games'}
           </Text>
           <Text style={styles.sectionCount}>
             {hasQuery
@@ -339,13 +395,44 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
   );
 
   const renderEmpty = () => {
-    if (loading && activeTab === 'games') {
+    if (loading && (activeTab === 'games' || activeTab === 'players')) {
       return (
         <View style={styles.emptyWrap}>
           <ActivityIndicator color="#6ea8fe" size="large" />
           <Text style={styles.emptyText}>Loading every tournament game...</Text>
         </View>
       );
+    }
+    if (activeTab === 'players') {
+      if (!playerQuery) {
+        return (
+          <View style={styles.emptyWrap}>
+            <Ionicons name="people-outline" size={32} color="#4f5d70" />
+            <Text style={styles.emptyTitle}>Search for a player</Text>
+            <Text style={styles.emptyText}>
+              Type a player's name to see every game they played in every round
+              of the selected tournament.
+            </Text>
+          </View>
+        );
+      }
+      if (filteredGames.length === 0) {
+        return (
+          <View style={styles.emptyWrap}>
+            <Ionicons name="search-outline" size={30} color="#4f5d70" />
+            <Text style={styles.emptyTitle}>No games found for that player</Text>
+            <Text style={styles.emptyText}>
+              {`No player in this tournament matches "${playerQuery}". Check the spelling or try a last name.`}
+            </Text>
+            <Pressable
+              style={styles.emptyButton}
+              onPress={() => onChangePlayerSearch('')}
+            >
+              <Text style={styles.emptyButtonText}>Clear player search</Text>
+            </Pressable>
+          </View>
+        );
+      }
     }
     if (hasQuery) {
       return (
@@ -406,9 +493,13 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
     return (
       <View style={styles.emptyWrap}>
         <Ionicons name="albums-outline" size={32} color="#4f5d70" />
-        <Text style={styles.emptyTitle}>No games loaded</Text>
+        <Text style={styles.emptyTitle}>
+          {games.length === 0 ? 'No games available yet' : 'No games loaded'}
+        </Text>
         <Text style={styles.emptyText}>
-          Refresh to fetch this tournament's games again.
+          {games.length === 0
+            ? 'This tournament may not have started yet or has no published games.'
+            : "Refresh to fetch this tournament's games again."}
         </Text>
         <Pressable style={styles.emptyButton} onPress={onRefresh}>
           <Text style={styles.emptyButtonText}>Try again</Text>
@@ -422,7 +513,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
       <View style={styles.topHeader}>
         <View style={styles.topRow}>
           <View style={styles.brandBlock}>
-            <Text style={styles.brand}>BandauChess</Text>
+            <Text style={styles.brand}>PandaChess</Text>
             <Text style={styles.tagline}>
               World tournaments, move by move
             </Text>
@@ -479,21 +570,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
                 >
                   {tab.label}
                 </Text>
-                <View
-                  style={[
-                    styles.tabCount,
-                    selected && styles.tabCountActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.tabCountText,
-                      selected && styles.tabCountTextActive,
-                    ]}
-                  >
-                    {countForTab(tab.id)}
-                  </Text>
-                </View>
               </Pressable>
             );
           })}
@@ -509,7 +585,13 @@ const HomeScreen: React.FC<HomeScreenProps> = ({
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={renderHeader()}
         ListEmptyComponent={renderEmpty()}
-        extraData={[activeTab, favouriteGames, doneGames]}
+        extraData={[
+          activeTab,
+          favouriteGames,
+          doneGames,
+          playerSearch,
+          search,
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         renderItem={({ item }) => (
@@ -625,10 +707,9 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 2,
     borderRadius: 10,
     marginHorizontal: 2,
@@ -638,10 +719,9 @@ const styles = StyleSheet.create({
   },
   tabLabel: {
     color: '#7d899b',
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
-    marginLeft: 2,
-    flexShrink: 1,
+    marginTop: 2,
   },
   tabLabelActive: {
     color: '#eaf1ff',
@@ -857,6 +937,13 @@ const styles = StyleSheet.create({
   searchClear: {
     paddingLeft: 7,
     paddingVertical: 5,
+  },
+  playerHint: {
+    color: '#7f8da1',
+    fontSize: 10.5,
+    lineHeight: 15,
+    marginTop: -6,
+    marginBottom: 12,
   },
   sectionRow: {
     flexDirection: 'row',

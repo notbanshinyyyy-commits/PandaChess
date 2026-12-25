@@ -8,7 +8,7 @@ import {
   TournamentOption,
 } from './types';
 
-const BROADCAST_LIST_URL = 'https://lichess.org/api/broadcast?nb=12';
+const BROADCAST_LIST_URL = 'https://lichess.org/api/broadcast?nb=100';
 const ROUND_PGN_URL = 'https://lichess.org/api/broadcast/round/';
 const SAMPLE_TOURNAMENT_ID = 'sample-classics';
 
@@ -117,7 +117,7 @@ const fallbackCatalog = (): CatalogResult => {
 
 export const fetchTournamentCatalog = async (): Promise<CatalogResult> => {
   try {
-    const response = await fetchWithTimeout(BROADCAST_LIST_URL, 15000);
+    const response = await fetchWithTimeout(BROADCAST_LIST_URL, 30000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = await response.text();
     const tours = parseTourList(text);
@@ -142,14 +142,14 @@ export const fetchTournamentCatalog = async (): Promise<CatalogResult> => {
       });
     }
     if (options.length === 0) return fallbackCatalog();
-    const started = options.filter((option) =>
-      (option.tour.rounds || []).some(roundHasStarted)
-    );
-    const available = started.length > 0 ? started : options;
     const preferred: TournamentOption =
-      available.find((option) => option.live) || available[0];
+      options.find((option) => option.live) ||
+      options.find((option) =>
+        (option.tour.rounds || []).some(roundHasStarted)
+      ) ||
+      options[0];
     return {
-      tournaments: available,
+      tournaments: options,
       defaultTournamentId: preferred.id,
       offline: false,
     };

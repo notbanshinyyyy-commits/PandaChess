@@ -48,6 +48,7 @@ export default function App() {
   });
   const [activeTab, setActiveTab] = useState<TabId>('games');
   const [search, setSearch] = useState('');
+  const [playerSearch, setPlayerSearch] = useState('');
   const [tours, setTours] = useState<TournamentOption[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(
     null
@@ -70,6 +71,7 @@ export default function App() {
     activeTab,
     selectedTournamentId,
     search,
+    playerSearch,
     favourites,
     done,
     selectedGame,
@@ -79,6 +81,7 @@ export default function App() {
     activeTab,
     selectedTournamentId,
     search,
+    playerSearch,
     favourites,
     done,
     selectedGame,
@@ -93,6 +96,7 @@ export default function App() {
       activeTab: latest.activeTab,
       selectedTournamentId: latest.selectedTournamentId,
       search: latest.search,
+      playerSearch: latest.playerSearch,
       favourites: latest.favourites,
       done: latest.done,
       lastGame: latest.selectedGame,
@@ -110,18 +114,15 @@ export default function App() {
         setSettings(saved.settings);
         setActiveTab(saved.activeTab);
         setSearch(saved.search);
+        setPlayerSearch(saved.playerSearch);
         setSelectedTournamentId(saved.selectedTournamentId);
         restoredTournamentRef.current = saved.selectedTournamentId;
         setFavourites(saved.favourites);
         setDone(saved.done);
         if (saved.lastGame) {
-          const ply =
-            saved.lastPly == null
-              ? saved.lastGame.moves.length
-              : Math.min(saved.lastPly, saved.lastGame.moves.length);
-          setInitialPly(ply);
-          setInitialFlipped(saved.lastFlipped);
-          progressRef.current = { ply, flipped: saved.lastFlipped };
+          setInitialPly(0);
+          setInitialFlipped(false);
+          progressRef.current = { ply: 0, flipped: false };
           setSelectedGame(saved.lastGame);
         }
         hydratedRef.current = true;
@@ -149,6 +150,7 @@ export default function App() {
     activeTab,
     selectedTournamentId,
     search,
+    playerSearch,
     favourites,
     done,
     selectedGame,
@@ -280,7 +282,6 @@ export default function App() {
   const handleSelectTournament = useCallback(
     (tournament: TournamentOption) => {
       setSelectedTournamentId(tournament.id);
-      setActiveTab('games');
       void loadTournament(tournament);
     },
     [loadTournament]
@@ -300,8 +301,8 @@ export default function App() {
   }, [tours, selectedTournamentId, loadTournament]);
 
   const handleOpenGame = useCallback((game: Game) => {
-    progressRef.current = { ply: game.moves.length, flipped: false };
-    setInitialPly(null);
+    progressRef.current = { ply: 0, flipped: false };
+    setInitialPly(0);
     setInitialFlipped(false);
     setSelectedGame(game);
   }, []);
@@ -384,6 +385,8 @@ export default function App() {
             onChangeTab={setActiveTab}
             search={search}
             onChangeSearch={setSearch}
+            playerSearch={playerSearch}
+            onChangePlayerSearch={setPlayerSearch}
             favouriteGames={favourites}
             doneGames={done}
             boardTheme={boardTheme}

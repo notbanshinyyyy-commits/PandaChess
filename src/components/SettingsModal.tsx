@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -212,31 +213,51 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={[styles.pieceItem, selected && styles.selectedItem]}
                   >
                     <View style={styles.piecePreview}>
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.previewGlyph,
-                          {
-                            color: style.whiteColor,
-                            textShadowColor: style.whiteShadow,
-                          },
-                        ]}
-                      >
-                        {style.glyphs.w.n}
-                      </Text>
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.previewGlyph,
-                          styles.previewGlyphOverlap,
-                          {
-                            color: style.blackColor,
-                            textShadowColor: style.blackShadow,
-                          },
-                        ]}
-                      >
-                        {style.glyphs.b.n}
-                      </Text>
+                      {style.imageBase ? (
+                        <>
+                          <Image
+                            source={{ uri: `${style.imageBase}/wn.png` }}
+                            style={styles.previewPieceImage}
+                            resizeMode="contain"
+                          />
+                          <Image
+                            source={{ uri: `${style.imageBase}/bn.png` }}
+                            style={[
+                              styles.previewPieceImage,
+                              styles.previewPieceImageOverlap,
+                            ]}
+                            resizeMode="contain"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.previewGlyph,
+                              {
+                                color: style.whiteColor,
+                                textShadowColor: style.whiteShadow,
+                              },
+                            ]}
+                          >
+                            {style.glyphs.w.n}
+                          </Text>
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.previewGlyph,
+                              styles.previewGlyphOverlap,
+                              {
+                                color: style.blackColor,
+                                textShadowColor: style.blackShadow,
+                              },
+                            ]}
+                          >
+                            {style.glyphs.b.n}
+                          </Text>
+                        </>
+                      )}
                     </View>
                     <Text style={[styles.itemName, selected && styles.selectedName]}>
                       {style.name}
@@ -513,6 +534,14 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
   previewGlyphOverlap: {
+    transform: [{ translateX: 10 }, { translateY: 4 }],
+  },
+  previewPieceImage: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+  },
+  previewPieceImageOverlap: {
     transform: [{ translateX: 10 }, { translateY: 4 }],
   },
   toggleRow: {

@@ -1,6 +1,7 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { BoardTheme, PieceColor, PieceStyle } from '../types';
+import React, { useState } from 'react';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { classColors, classGlyphs } from '../themes';
+import { BoardTheme, MoveClass, PieceColor, PieceStyle } from '../types';
 
 export type BoardCell = {
   square: string;
@@ -55,9 +56,69 @@ export type BoardProps = {
   pieceStyle: PieceStyle;
   size: number;
   lastMove?: { from: string; to: string } | null;
+  moveBadge?: { square: string; classification: MoveClass } | null;
   selected?: string | null;
   flipped?: boolean;
   coordinates?: boolean;
+};
+
+type PieceViewProps = {
+  uri?: string;
+  glyph: string;
+  cell: number;
+  fontSize: number;
+  pieceColor: string;
+  shadowColor: string;
+};
+
+const PieceView: React.FC<PieceViewProps> = ({
+  uri,
+  glyph,
+  cell,
+  fontSize,
+  pieceColor,
+  shadowColor,
+}) => {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const showFallback = !uri || failed || !loaded;
+  const imageSize = Math.round(cell * 0.94);
+
+  return (
+    <>
+      {showFallback ? (
+        <Text
+          allowFontScaling={false}
+          style={[
+            styles.piece,
+            {
+              fontSize,
+              lineHeight: Math.round(cell * 1.02),
+              color: pieceColor,
+              textShadowColor: shadowColor,
+              textShadowOffset: { width: 0, height: 1 },
+              textShadowRadius: Math.max(1, cell * 0.05),
+            },
+          ]}
+        >
+          {glyph}
+        </Text>
+      ) : null}
+      {uri && !failed ? (
+        <Image
+          source={{ uri }}
+          resizeMode="contain"
+          style={{
+            width: imageSize,
+            height: imageSize,
+            opacity: loaded ? 1 : 0,
+          }}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+        />
+      ) : null}
+    </>
+  );
 };
 
 const isLightSquare = (square: string): boolean => {
@@ -72,6 +133,7 @@ const BoardComponent: React.FC<BoardProps> = ({
   pieceStyle,
   size,
   lastMove,
+  moveBadge,
   selected,
   flipped = false,
   coordinates = true,
@@ -83,6 +145,9 @@ const BoardComponent: React.FC<BoardProps> = ({
   const showCoords = coordinates && cell >= 24;
   const fontSize = Math.round(cell * 0.8 * pieceStyle.fontScale);
   const coordSize = Math.max(8, Math.round(cell * 0.21));
+  const badgeSize = Math.max(14, Math.round(cell * 0.46));
+  const badgeOutline = Math.max(2, Math.round(cell * 0.055));
+  const usePieceImages = !!pieceStyle.imageBase && size >= 180;
 
   return (
     <View
@@ -117,6 +182,15 @@ const BoardComponent: React.FC<BoardProps> = ({
           const coordColor = light ? theme.dark : theme.light;
           const file = entry.square[0];
           const rank = entry.square[1];
+          const pieceUri =
+            usePieceImages && entryColor && entryType
+              ? `${pieceStyle.imageBase}/${entryColor}${entryType}.png`
+              : undefined;
+          const badgeHere =
+            moveBadge && moveBadge.square === entry.square ? moveBadge : null;
+          const badgeColor = badgeHere
+            ? classColors[badgeHere.classification] || '#1baca6'
+            : null;
 
           return (
             <View
@@ -137,22 +211,15 @@ const BoardComponent: React.FC<BoardProps> = ({
                 />
               ) : null}
               {glyph ? (
-                <Text
-                  allowFontScaling={false}
-                  style={[
-                    styles.piece,
-                    {
-                      fontSize,
-                      lineHeight: Math.round(cell * 1.02),
-                      color: pieceColor,
-                      textShadowColor: shadowColor,
-                      textShadowOffset: { width: 0, height: 1 },
-                      textShadowRadius: Math.max(1, cell * 0.05),
-                    },
-                  ]}
-                >
-                  {glyph}
-                </Text>
+                <PieceView
+                  key={`${entry.square}-${entryColor}-${entryType}`}
+                  uri={pieceUri}
+                  glyph={glyph}
+                  cell={cell}
+                  fontSize={fontSize}
+                  pieceColor={pieceColor}
+                  shadowColor={shadowColor}
+                />
               ) : null}
               {showCoords && displayRow === 7 ? (
                 <Text
@@ -177,6 +244,39 @@ const BoardComponent: React.FC<BoardProps> = ({
                 >
                   {rank}
                 </Text>
+              ) : null}
+              {badgeHere && badgeColor ? (
+                <>
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.moveOutline,
+                      { borderColor: badgeColor, borderWidth: badgeOutline },
+                    ]}
+                  />
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.moveBadge,
+                      {
+                        width: badgeSize,
+                        height: badgeSize,
+                        borderRadius: badgeSize / 2,
+                        backgroundColor: badgeColor,
+                      },
+                    ]}
+                  >
+                    <Text
+                      allowFontScaling={false}
+                      style={[
+                        styles.moveBadgeText,
+                        { fontSize: Math.round(badgeSize * 0.42) },
+                      ]}
+                    >
+                      {classGlyphs[badgeHere.classification]}
+                    </Text>
+                  </View>
+                </>
               ) : null}
             </View>
           );
@@ -222,6 +322,28 @@ const styles = StyleSheet.create({
   coordRank: {
     left: 1,
     top: 0,
+  },
+  moveOutline: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 2,
+    zIndex: 3,
+  },
+  moveBadge: {
+    position: 'absolute',
+    top: 1,
+    right: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
+    zIndex: 4,
+    elevation: 4,
+  },
+  moveBadgeText: {
+    color: '#ffffff',
+    fontWeight: '900',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
 });
 

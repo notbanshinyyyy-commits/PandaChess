@@ -103,7 +103,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
   const [ply, setPly] = useState(() =>
     typeof initialPly === 'number'
       ? Math.max(0, Math.min(game.moves.length, initialPly))
-      : game.moves.length
+      : 0
   );
   const [flipped, setFlipped] = useState(initialFlipped);
 
@@ -113,7 +113,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
     setPly(
       typeof initialPly === 'number'
         ? Math.max(0, Math.min(game.moves.length, initialPly))
-        : game.moves.length
+        : 0
     );
     setFlipped(initialFlipped);
     const timer = setTimeout(() => {
@@ -137,6 +137,12 @@ const GameScreen: React.FC<GameScreenProps> = ({
   const lastMove = currentMove
     ? { from: currentMove.from, to: currentMove.to }
     : null;
+  const moveBadge =
+    currentMove &&
+    (currentMove.classification === 'Brilliant' ||
+      currentMove.classification === 'Blunder')
+      ? { square: currentMove.to, classification: currentMove.classification }
+      : null;
   const summary = active.summary;
   const resultLabel = active.result === '1/2-1/2' ? '\u00bd-\u00bd' : active.result || '*';
 
@@ -265,68 +271,6 @@ const GameScreen: React.FC<GameScreenProps> = ({
           </Pressable>
         </View>
 
-        <View style={styles.analysisCard}>
-          <View style={styles.analysisTitleRow}>
-            <Ionicons name="bulb-outline" size={15} color="#ffd166" />
-            <Text style={styles.analysisTitle}>MOVE EXPLANATION</Text>
-          </View>
-          <Text style={styles.explanationHint}>
-            Every move gets a chess.com-style rating and a plain-English
-            explanation. Use the arrow controls under the board to review.
-          </Text>
-          {analyzing ? (
-            <View style={styles.analysisLoading}>
-              <ActivityIndicator color="#6ea8fe" size="small" />
-              <Text style={styles.analysisLoadingText}>
-                Generating the reason for every move and ranking blunders,
-                mistakes and brilliancies...
-              </Text>
-            </View>
-          ) : currentMove ? (
-            <>
-              <View style={styles.analysisHeader}>
-                <ClassBadge cls={currentMove.classification} />
-                <Text style={styles.analysisMove}>
-                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
-                </Text>
-                <View style={styles.evalChip}>
-                  <Text style={styles.evalChipText}>
-                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
-              <Text style={styles.whyText}>{currentMove.why}</Text>
-
-              <Text style={styles.whyLabel}>COACH VERDICT</Text>
-              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
-
-              <View style={styles.analysisFooter}>
-                <Text style={styles.sourceText}>
-                  {currentMove.evalSource === 'pgn'
-                    ? 'Evaluation: broadcast PGN annotation'
-                    : 'Evaluation: local heuristic estimate'}
-                </Text>
-                {currentMove.pgnComment ? (
-                  <Text style={styles.pgnComment}>
-                    Broadcast note: {currentMove.pgnComment}
-                  </Text>
-                ) : null}
-              </View>
-            </>
-          ) : (
-            <>
-              <Text style={styles.whyLabel}>STARTING POSITION</Text>
-              <Text style={styles.verdictText}>
-                {active.opening ? `${active.opening}. ` : ''}
-                Tap Next or any move chip to step through the game and see
-                each move's rating, idea, and verdict.
-              </Text>
-            </>
-          )}
-        </View>
-
         <View
           style={{
             width: boardSize,
@@ -341,6 +285,7 @@ const GameScreen: React.FC<GameScreenProps> = ({
             pieceStyle={pieceStyle}
             size={boardSize}
             lastMove={lastMove}
+            moveBadge={moveBadge}
             flipped={flipped}
             coordinates={showCoords}
           />
@@ -463,6 +408,68 @@ const GameScreen: React.FC<GameScreenProps> = ({
             );
           })}
         </ScrollView>
+
+        <View style={styles.analysisCard}>
+          <View style={styles.analysisTitleRow}>
+            <Ionicons name="bulb-outline" size={15} color="#ffd166" />
+            <Text style={styles.analysisTitle}>MOVE EXPLANATION</Text>
+          </View>
+          <Text style={styles.explanationHint}>
+            Every move gets a chess.com-style rating and a plain-English
+            explanation. Use the arrow controls under the board to review.
+          </Text>
+          {analyzing ? (
+            <View style={styles.analysisLoading}>
+              <ActivityIndicator color="#6ea8fe" size="small" />
+              <Text style={styles.analysisLoadingText}>
+                Generating the reason for every move and ranking blunders,
+                mistakes and brilliancies...
+              </Text>
+            </View>
+          ) : currentMove ? (
+            <>
+              <View style={styles.analysisHeader}>
+                <ClassBadge cls={currentMove.classification} />
+                <Text style={styles.analysisMove}>
+                  {`${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} ${currentMove.san}`}
+                </Text>
+                <View style={styles.evalChip}>
+                  <Text style={styles.evalChipText}>
+                    {`${formatEval(currentMove.evalBefore)} \u2192 ${formatEval(currentMove.evalAfter)}`}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.whyLabel}>WHY IT WAS PLAYED</Text>
+              <Text style={styles.whyText}>{currentMove.why}</Text>
+
+              <Text style={styles.whyLabel}>COACH VERDICT</Text>
+              <Text style={styles.verdictText}>{currentMove.verdict}</Text>
+
+              <View style={styles.analysisFooter}>
+                <Text style={styles.sourceText}>
+                  {currentMove.evalSource === 'pgn'
+                    ? 'Evaluation: broadcast PGN annotation'
+                    : 'Evaluation: local heuristic estimate'}
+                </Text>
+                {currentMove.pgnComment ? (
+                  <Text style={styles.pgnComment}>
+                    Broadcast note: {currentMove.pgnComment}
+                  </Text>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.whyLabel}>STARTING POSITION</Text>
+              <Text style={styles.verdictText}>
+                {active.opening ? `${active.opening}. ` : ''}
+                Tap Next or any move chip to step through the game and see
+                each move's rating, idea, and verdict.
+              </Text>
+            </>
+          )}
+        </View>
 
         {summary ? (
           <View style={styles.summarySection}>

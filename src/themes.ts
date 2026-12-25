@@ -102,8 +102,9 @@ const letterPieces = {
 export const pieceStyles: PieceStyle[] = [
   {
     id: 'classic',
-    name: 'Classic',
+    name: 'Chess.com',
     glyphs: { w: solidWhite, b: solidBlack },
+    imageBase: 'https://images.chesscomfiles.com/chess-themes/pieces/neo/150',
     whiteColor: '#fbfaf4',
     blackColor: '#181818',
     whiteShadow: 'rgba(0, 0, 0, 0.55)',

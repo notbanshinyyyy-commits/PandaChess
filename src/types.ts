@@ -1,6 +1,6 @@
 export type PieceColor = 'w' | 'b';
 
-export type TabId = 'games' | 'done' | 'favourites';
+export type TabId = 'games' | 'done' | 'favourites' | 'players';
 
 export type SquareColorOption = {
   id: string;
@@ -119,6 +119,7 @@ export type PieceStyle = {
   id: string;
   name: string;
   glyphs: Record<PieceColor, Record<string, string>>;
+  imageBase?: string;
   whiteColor: string;
   blackColor: string;
   whiteShadow: string;
