@@ -26,6 +26,12 @@ import {
   savePersistedState,
 } from './src/storage';
 import {
+  loadCachedCatalog,
+  loadCachedTournamentGames,
+  saveCachedCatalog,
+  saveCachedTournamentGames,
+} from './src/tournamentCache';
+import {
   boardThemes,
   darkSquareOptions,
   lightSquareOptions,
@@ -33,6 +39,11 @@ import {
   pieceStyles,
 } from './src/themes';
 import { Game, PlayerTimeframe, TabId, TournamentOption } from './src/types';
+
+type LoadTournamentOptions = {
+  silent?: boolean;
+  preserveGames?: boolean;
+};
 
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -71,6 +82,7 @@ export default function App() {
   const requestRef = useRef(0);
   const playerRequestRef = useRef(0);
   const tournamentCacheRef = useRef<Record<string, Game[]>>({});
+  const persistedCacheRef = useRef<Record<string, boolean>>({});
   const progressRef = useRef({ ply: 0, flipped: false });
   const progressSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -190,46 +202,148 @@ export default function App() {
     []
   );
 
-  const loadTournament = useCallback(async (tournament: TournamentOption) => {
-    const requestId = requestRef.current + 1;
-    requestRef.current = requestId;
-    setLoading(true);
-    setOffline(false);
-    setGames([]);
-    setProgress({ done: 0, total: 0 });
-    try {
-      const result = await fetchTournamentGames(tournament, (update) => {
-        if (requestRef.current !== requestId) return;
-        setGames(update.games);
-        setProgress({ done: update.done, total: update.total });
-      });
-      if (requestRef.current !== requestId) return;
-      if (!result.offline) {
-        tournamentCacheRef.current[tournament.id] = result.games;
+  const loadTournament = useCallback(
+    async (tournament: TournamentOption, options?: LoadTournamentOptions) => {
+      const requestId = requestRef.current + 1;
+      requestRef.current = requestId;
+      if (!options?.silent) {
+        setLoading(true);
+        setOffline(false);
+        if (!options?.preserveGames) setGames([]);
+        setProgress({ done: 0, total: 0 });
       }
-      setGames(result.games);
-      setOffline(result.offline);
-    } catch {
-      if (requestRef.current !== requestId) return;
-      setGames(loadSampleGames());
-      setOffline(true);
-    } finally {
-      if (requestRef.current === requestId) setLoading(false);
-    }
-  }, []);
+      try {
+        const result = await fetchTournamentGames(tournament, (update) => {
+          if (requestRef.current !== requestId || options?.silent) return;
+          if (options?.preserveGames && update.games.length === 0) return;
+          setGames(update.games);
+          setProgress({ done: update.done, total: update.total });
+        });
+        if (!result.offline) {
+          tournamentCacheRef.current[tournament.id] = result.games;
+          persistedCacheRef.current[tournament.id] = true;
+          void saveCachedTournamentGames(tournament.id, result.games);
+        }
+        if (requestRef.current !== requestId) return;
+        if (options?.silent) {
+          if (!result.offline) {
+            setGames(result.games);
+            setOffline(false);
+            setLoading(false);
+          }
+          return;
+        }
+        setGames(result.games);
+        setOffline(result.offline);
+      } catch {
+        if (requestRef.current !== requestId || options?.silent) return;
+        setGames(loadSampleGames());
+        setOffline(true);
+      } finally {
+        if (!options?.silent && requestRef.current === requestId) {
+          setLoading(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!hydrated) return;
     let active = true;
     const bootstrap = async () => {
       setCatalogLoading(true);
+      const cachedCatalog = await loadCachedCatalog();
+      if (!active) return;
+      if (cachedCatalog) {
+        setTours(cachedCatalog.tournaments);
+        setCatalogLoading(false);
+        const storedId = restoredTournamentRef.current;
+        const chosen =
+          cachedCatalog.tournaments.find(
+            (tournament) => tournament.id === storedId
+          ) ||
+          cachedCatalog.tournaments.find(
+            (tournament) => tournament.id === cachedCatalog.defaultTournamentId
+          ) ||
+          cachedCatalog.tournaments[0] ||
+          null;
+        if (chosen) {
+          setSelectedTournamentId(chosen.id);
+          const cachedGames = await loadCachedTournamentGames(chosen.id);
+          if (!active) return;
+          if (cachedGames) {
+            tournamentCacheRef.current[chosen.id] = cachedGames;
+            persistedCacheRef.current[chosen.id] = true;
+            setGames(cachedGames);
+            setOffline(false);
+            setLoading(false);
+            setProgress({ done: 0, total: 0 });
+            void loadTournament(chosen, { silent: true });
+          } else {
+            setGames(loadSampleGames());
+            void loadTournament(chosen, { preserveGames: true });
+          }
+        } else {
+          setGames(loadSampleGames());
+          setOffline(true);
+          setLoading(false);
+        }
+        void (async () => {
+          try {
+            const catalog = await fetchTournamentCatalog();
+            if (
+              !active ||
+              catalog.offline ||
+              catalog.tournaments.length === 0
+            ) {
+              return;
+            }
+            void saveCachedCatalog(
+              catalog.tournaments,
+              catalog.defaultTournamentId
+            );
+            const currentSelectedId = latestRef.current.selectedTournamentId;
+            const currentSelected =
+              cachedCatalog.tournaments.find(
+                (tournament) => tournament.id === currentSelectedId
+              ) || chosen;
+            const keepSelected =
+              currentSelected &&
+              !catalog.tournaments.some(
+                (tournament) => tournament.id === currentSelected.id
+              )
+                ? currentSelected
+                : null;
+            setTours(
+              keepSelected
+                ? [keepSelected, ...catalog.tournaments]
+                : catalog.tournaments
+            );
+          } catch {
+            return;
+          }
+        })();
+        return;
+      }
+      setGames(loadSampleGames());
+      setOffline(false);
       try {
         const catalog = await fetchTournamentCatalog();
         if (!active) return;
         setTours(catalog.tournaments);
+        setCatalogLoading(false);
+        if (!catalog.offline) {
+          void saveCachedCatalog(
+            catalog.tournaments,
+            catalog.defaultTournamentId
+          );
+        }
         const storedId = restoredTournamentRef.current;
         const chosen =
-          catalog.tournaments.find((tournament) => tournament.id === storedId) ||
+          catalog.tournaments.find(
+            (tournament) => tournament.id === storedId
+          ) ||
           catalog.tournaments.find(
             (tournament) => tournament.id === catalog.defaultTournamentId
           ) ||
@@ -238,7 +352,7 @@ export default function App() {
         setOffline(catalog.offline);
         if (chosen) {
           setSelectedTournamentId(chosen.id);
-          await loadTournament(chosen);
+          void loadTournament(chosen, { preserveGames: true });
         } else {
           setGames(loadSampleGames());
           setOffline(true);
@@ -246,11 +360,10 @@ export default function App() {
         }
       } catch {
         if (!active) return;
+        setCatalogLoading(false);
         setGames(loadSampleGames());
         setOffline(true);
         setLoading(false);
-      } finally {
-        if (active) setCatalogLoading(false);
       }
     };
     void bootstrap();
@@ -435,7 +548,38 @@ export default function App() {
   const handleSelectTournament = useCallback(
     (tournament: TournamentOption) => {
       setSelectedTournamentId(tournament.id);
-      void loadTournament(tournament);
+      const memoryCached = tournamentCacheRef.current[tournament.id];
+      if (memoryCached) {
+        requestRef.current += 1;
+        setLoading(false);
+        setOffline(false);
+        setProgress({ done: 0, total: 0 });
+        setGames(memoryCached);
+        if (!persistedCacheRef.current[tournament.id]) {
+          persistedCacheRef.current[tournament.id] = true;
+          void saveCachedTournamentGames(tournament.id, memoryCached);
+        }
+        return;
+      }
+      const requestId = requestRef.current + 1;
+      requestRef.current = requestId;
+      setLoading(true);
+      setOffline(false);
+      setProgress({ done: 0, total: 0 });
+      void (async () => {
+        const cached = await loadCachedTournamentGames(tournament.id);
+        if (requestRef.current !== requestId) return;
+        if (cached) {
+          tournamentCacheRef.current[tournament.id] = cached;
+          persistedCacheRef.current[tournament.id] = true;
+          setGames(cached);
+          setLoading(false);
+          setOffline(false);
+          void loadTournament(tournament, { silent: true });
+          return;
+        }
+        await loadTournament(tournament);
+      })();
     },
     [loadTournament]
   );
